@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ExtensionAudit Live</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-container">
+    <!-- Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="logo">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="logo-svg">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+          </svg>
+        </div>
+        <div>
+          <h1>ExtensionAudit</h1>
+          <p class="subtitle">Live Browser Sandbox</p>
+        </div>
+      </div>
+      <div class="scanner-indicator">
+        <span class="pulse-dot"></span>
+        <span class="indicator-text">Auditing Live</span>
+      </div>
+    </header>
+
+    <!-- Stats Panel -->
+    <section class="stats-panel">
+      <div class="stat-card">
+        <span class="stat-value" id="stat-total">0</span>
+        <span class="stat-label">Installed</span>
+      </div>
+      <div class="stat-card danger">
+        <span class="stat-value" id="stat-high">0</span>
+        <span class="stat-label">High Risk</span>
+      </div>
+      <div class="stat-card warning">
+        <span class="stat-value" id="stat-medium">0</span>
+        <span class="stat-label">Mod. Risk</span>
+      </div>
+    </section>
+
+    <!-- Controls -->
+    <section class="controls">
+      <div class="search-box">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="search-icon">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+        </svg>
+        <input type="text" id="search-input" placeholder="Search extensions...">
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="all">All</button>
+        <button class="tab-btn" data-tab="risk">At Risk</button>
+      </div>
+    </section>
+
+    <!-- List -->
+    <main class="list-container" id="extensions-list">
+      <!-- Extensions injected here -->
+      <div class="loading-state">
+        <div class="spinner"></div>
+        <p>Analyzing browser extensions...</p>
+      </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="footer">
+      <p>Local Security Engine v1.0.0</p>
+      <a href="http://localhost:3000/?import_from_ext=true" target="_blank" class="console-link">Open Console &rarr;</a>
+    </footer>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

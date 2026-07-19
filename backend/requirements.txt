@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+sqlalchemy
+pydantic
+pydantic-settings
+beautifulsoup4
+httpx
+python-multipart
+pytest
+psycopg2-binary
+
+

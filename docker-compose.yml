@@ -1,0 +1,49 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: extension_audit_db
+    restart: always
+    environment:
+      POSTGRES_DB: extension_audit
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: extension_audit_api
+    restart: always
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/extension_audit
+      - DATA_DIR=/workspace/data
+      - RULES_PATH=/workspace/app/analysis/rules.json
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/workspace/data
+    depends_on:
+      - db
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: extension_audit_web
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  extension_data:

@@ -1,0 +1,108 @@
+import os
+import tempfile
+import pytest
+from app.analysis.manifest_parser import parse_manifest_data, get_permission_risk
+from app.analysis.js_scanner import JSScanner
+from app.analysis.risk_engine import calculate_risk_scores, parse_install_count
+
+def test_manifest_parser():
+    mock_manifest = """
+    {
+        "name": "Secure Extension",
+        "version": "1.2.3",
+        "manifest_version": 3,
+        "author": "Security Team",
+        "permissions": [
+            "storage",
+            "tabs"
+        ],
+        "host_permissions": [
+            "https://*.google.com/*",
+            "<all_urls>"
+        ]
+    }
+    """
+    parsed = parse_manifest_data(mock_manifest)
+    
+    assert parsed["name"] == "Secure Extension"
+    assert parsed["version"] == "1.2.3"
+    assert parsed["manifest_version"] == 3
+    assert parsed["developer"] == "Security Team"
+    assert "storage" in parsed["permissions"]
+    assert "tabs" in parsed["permissions"]
+    assert "https://*.google.com/*" in parsed["host_permissions"]
+    assert "<all_urls>" in parsed["host_permissions"]
+
+def test_permission_risk_mapping():
+    assert get_permission_risk("storage") == 5
+    assert get_permission_risk("tabs") == 15
+    assert get_permission_risk("cookies") == 30
+    assert get_permission_risk("webRequest") == 50
+    assert get_permission_risk("<all_urls>") == 30
+
+def test_js_scanner_rules():
+    # Setup temporary rules and scanner
+    # For testing, we can write a tiny temporary file and scan it
+    code_content = """
+    // Normal JS file
+    const x = 5;
+    
+    // Rule 1 test
+    eval("console.log('malicious')");
+    
+    // Rule 11 test
+    const analytics = "https://google-analytics.com/collect";
+    """
+    
+    with tempfile.NamedTemporaryFile(suffix=".js", delete=False, mode="w", encoding="utf-8") as temp_file:
+        temp_file.write(code_content)
+        temp_path = temp_file.name
+
+    try:
+        scanner = JSScanner()
+        findings = scanner.scan_file(temp_path, "mock_file.js")
+        
+        # Verify findings
+        rule_ids = [f["rule_id"] for f in findings]
+        
+        # Should detect eval_usage and analytics_trackers
+        assert "eval_usage" in rule_ids
+        assert "analytics_trackers" in rule_ids
+        
+        # Check severity of eval_usage
+        eval_finding = next(f for f in findings if f["rule_id"] == "eval_usage")
+        assert eval_finding["severity"] == "High"
+        
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+def test_install_count_parser():
+    assert parse_install_count("1,000,000+") == 1000000
+    assert parse_install_count("50K+") == 50000
+    assert parse_install_count("2M+") == 2000000
+    assert parse_install_count("500") == 500
+
+def test_risk_scoring_engine():
+    permissions = [
+        {"permission_name": "storage", "type": "api", "risk_weight": 5},
+        {"permission_name": "cookies", "type": "api", "risk_weight": 30}
+    ]
+    findings = [
+        {"category": "code", "rule_id": "eval_usage", "severity": "High"},
+        {"category": "privacy", "rule_id": "analytics_trackers", "severity": "Medium"}
+    ]
+    reputation = {
+        "fetched_successfully": True,
+        "store_rating": 4.5,
+        "install_count": "100,000+",
+        "last_store_update": "June 2026",
+        "developer_verified": True
+    }
+    
+    scores = calculate_risk_scores(permissions, findings, reputation)
+    
+    assert scores["permission_score"] == 35.0 # 5 + 30
+    assert scores["code_score"] == 50.0       # High (35) + Medium (15)
+    assert scores["classification"] in ["Safe", "Low", "Medium", "High", "Critical"]
+    assert scores["total_score"] > 0

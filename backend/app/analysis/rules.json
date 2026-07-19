@@ -1,0 +1,79 @@
+[
+  {
+    "rule_id": "eval_usage",
+    "category": "code",
+    "severity": "High",
+    "pattern": "\\beval\\s*\\(",
+    "description": "Dynamic code execution via eval() can allow execution of untrusted or modified code at runtime."
+  },
+  {
+    "rule_id": "new_function",
+    "category": "code",
+    "severity": "High",
+    "pattern": "new\\s+Function\\s*\\(",
+    "description": "Dynamic code execution via new Function() allows runtime compilation and execution of raw JS strings."
+  },
+  {
+    "rule_id": "dynamic_timer",
+    "category": "code",
+    "severity": "High",
+    "pattern": "\\b(setTimeout|setInterval)\\s*\\(\\s*['\"`][^']",
+    "description": "setTimeout or setInterval passed a string literal can trigger runtime evaluation of text, bypassing static security scopes."
+  },
+  {
+    "rule_id": "remote_script_injection",
+    "category": "network",
+    "severity": "Critical",
+    "pattern": "(?:src|href)\\s*=\\s*['\"`](https?:)?\\/\\/|(?:document\\.)?createElement\\s*\\(\\s*['\"`]script['\"`]\\)",
+    "description": "Dynamic script tag creation or referencing external script URLs at runtime, which can bypass store security reviews."
+  },
+  {
+    "rule_id": "unsanitized_dom_write",
+    "category": "code",
+    "severity": "Medium",
+    "pattern": "\\.innerHTML\\s*=|\\bdocument\\.write\\s*\\(",
+    "description": "Direct insertion of HTML string markup via innerHTML or document.write() is highly susceptible to Cross-Site Scripting (XSS)."
+  },
+  {
+    "rule_id": "cookie_exfiltration_pattern",
+    "category": "privacy",
+    "severity": "High",
+    "pattern": "chrome\\.cookies[\\s\\S]*?(fetch\\b|XMLHttpRequest\\b|open\\(|send\\()|(fetch\\b|XMLHttpRequest\\b|open\\(|send\\()[\\s\\S]*?chrome\\.cookies",
+    "description": "Accessing Chrome cookie API while containing web request methods in the same file could indicate exfiltration of cookies/tokens."
+  },
+  {
+    "rule_id": "history_exfiltration_pattern",
+    "category": "privacy",
+    "severity": "High",
+    "pattern": "chrome\\.history[\\s\\S]*?(fetch\\b|XMLHttpRequest\\b|open\\(|send\\()|(fetch\\b|XMLHttpRequest\\b|open\\(|send\\()[\\s\\S]*?chrome\\.history",
+    "description": "Accessing browser history APIs while containing web request methods in the same file suggests browser history exfiltration."
+  },
+  {
+    "rule_id": "clipboard_interception",
+    "category": "privacy",
+    "severity": "Medium",
+    "pattern": "navigator\\.clipboard\\.readText|\\bclipboardRead\\b",
+    "description": "Reading from the system clipboard can leak sensitive customer or employee secrets, tokens, or passwords."
+  },
+  {
+    "rule_id": "large_base64_payload",
+    "category": "code",
+    "severity": "Medium",
+    "pattern": "['\"`](?:[A-Za-z0-9+/]{4}){50,}={0,2}['\"`]",
+    "description": "Large Base64-encoded payload discovered in Javascript. This is commonly used to obfuscate tracking code or security exploits."
+  },
+  {
+    "rule_id": "cryptominer_signatures",
+    "category": "code",
+    "severity": "Critical",
+    "pattern": "coinhive|cryptonight|deepMiner|miner\\.start\\(|miner\\.stop\\(",
+    "description": "Known cryptojacking code signatures detected, indicating background cryptocurrency mining."
+  },
+  {
+    "rule_id": "analytics_trackers",
+    "category": "privacy",
+    "severity": "Medium",
+    "pattern": "google-analytics\\.com|facebook\\.net|mixpanel\\.com|amplitude\\.com|hotjar\\.com|segment\\.io",
+    "description": "Contains connections or tracking scripts related to known web analytics and telemetry collection domains."
+  }
+]

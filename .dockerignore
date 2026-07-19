@@ -1,0 +1,9 @@
+venv/
+.venv/
+data/
+**/.git
+**/node_modules
+**/__pycache__
+**/.next
+**/.pytest_cache
+*.db
