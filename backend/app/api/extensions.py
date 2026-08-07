@@ -288,46 +288,212 @@ def perform_scan_sync(
     
     return db_ext
 
-@router.post("/scan", response_model=schemas.ExtensionSchema)
+def perform_scan_stateless(
+    extension_id: Optional[str] = None,
+    manifest_str: Optional[str] = None,
+    zip_path: Optional[str] = None
+) -> schemas.ExtensionDetailSchema:
+    """
+    Performs core extension analysis statelessly without DB writes.
+    Handles manifest extraction, reputation lookup, JS scanning, and scoring.
+    """
+    reputation_data = None
+    store_url = None
+    developer = "Unknown Developer"
+    name = "Unknown Extension"
+    
+    if extension_id and not zip_path and not manifest_str:
+        import asyncio
+        reputation_data = asyncio.run(fetch_cws_reputation(extension_id))
+        store_url = reputation_data.get("store_url")
+        developer = reputation_data.get("developer") or "Unknown Developer"
+        name = reputation_data.get("name") or f"Extension {extension_id}"
+        
+        crx_filename = f"{extension_id}.crx"
+        crx_path = os.path.join(settings.DATA_DIR, "downloads", crx_filename)
+        os.makedirs(os.path.dirname(crx_path), exist_ok=True)
+        
+        downloaded = asyncio.run(download_crx_from_cws(extension_id, crx_path))
+        if not downloaded:
+            raise ValueError("Failed to download extension from Chrome Web Store.")
+        
+        zip_path = crx_path
+
+    extracted_dir = None
+    if zip_path:
+        extract_folder_name = extension_id or f"stateless_{int(datetime.utcnow().timestamp())}"
+        extracted_dir = os.path.join(settings.DATA_DIR, "extensions", extract_folder_name)
+        
+        if os.path.exists(extracted_dir):
+            shutil.rmtree(extracted_dir)
+            
+        success = extract_crx_or_zip(zip_path, extracted_dir)
+        if not success:
+            raise ValueError("Failed to extract ZIP/CRX package.")
+            
+        manifest_file_path = os.path.join(extracted_dir, "manifest.json")
+        if not os.path.exists(manifest_file_path):
+            raise ValueError("Extension package missing manifest.json.")
+            
+        with open(manifest_file_path, "r", encoding="utf-8", errors="ignore") as f:
+            manifest_str = f.read()
+
+    if not manifest_str:
+        raise ValueError("No manifest file provided or extracted.")
+
+    parsed_manifest = parse_manifest_data(manifest_str)
+    if not name or name == "Unknown Extension":
+        name = parsed_manifest["name"]
+    if not developer or developer == "Unknown Developer":
+        developer = parsed_manifest["developer"]
+    version_str = parsed_manifest["version"]
+    final_ext_id = extension_id or f"local_{name.lower().replace(' ', '_')}"
+    logo_url = reputation_data.get("logo_url") if reputation_data else None
+
+    permissions_list = []
+    perm_schemas = []
+    for idx, p in enumerate(parsed_manifest["permissions"]):
+        weight = get_permission_risk(p)
+        permissions_list.append({"permission_name": p, "type": "api", "risk_weight": weight})
+        perm_schemas.append(schemas.PermissionSchema(
+            id=idx + 1, permission_name=p, type="api", risk_weight=weight
+        ))
+    for idx, p in enumerate(parsed_manifest["host_permissions"]):
+        weight = get_permission_risk(p)
+        permissions_list.append({"permission_name": p, "type": "host", "risk_weight": weight})
+        perm_schemas.append(schemas.PermissionSchema(
+            id=len(parsed_manifest["permissions"]) + idx + 1, permission_name=p, type="host", risk_weight=weight
+        ))
+
+    findings_list = []
+    finding_schemas = []
+    if extracted_dir:
+        scanner = JSScanner()
+        raw_findings = scanner.scan_directory(extracted_dir)
+        for idx, f in enumerate(raw_findings):
+            findings_list.append(f)
+            finding_schemas.append(schemas.FindingSchema(
+                id=idx + 1,
+                category=f["category"],
+                rule_id=f["rule_id"],
+                severity=f["severity"],
+                file_path=f["file_path"],
+                line_number=f.get("line_number"),
+                snippet=f.get("snippet", ""),
+                description=f["description"]
+            ))
+
+    rep_schema = None
+    rep_dict = None
+    if reputation_data:
+        rep_dict = {
+            "fetched_successfully": True,
+            "store_rating": reputation_data.get("store_rating", 0.0),
+            "install_count": reputation_data.get("install_count", "0"),
+            "last_store_update": reputation_data.get("last_store_update"),
+            "developer_verified": reputation_data.get("developer_verified", False)
+        }
+        rep_schema = schemas.ReputationSchema(
+            store_rating=reputation_data.get("store_rating", 0.0),
+            install_count=reputation_data.get("install_count", "0"),
+            last_store_update=reputation_data.get("last_store_update"),
+            developer_verified=reputation_data.get("developer_verified", False),
+            privacy_policy_url=reputation_data.get("privacy_policy_url"),
+            fetched_at=datetime.utcnow()
+        )
+
+    scores = calculate_risk_scores(permissions_list, findings_list, rep_dict)
+    rec_action = get_recommendation(
+        scores["classification"],
+        scores["total_score"],
+        False,
+        rep_dict
+    )
+
+    risk_score_schema = schemas.RiskScoreSchema(
+        permission_score=scores["permission_score"],
+        code_score=scores["code_score"],
+        privacy_score=scores["privacy_score"],
+        reputation_score=scores["reputation_score"],
+        maintenance_score=scores["maintenance_score"],
+        total_score=scores["total_score"],
+        classification=scores["classification"],
+        recommendation=rec_action,
+        computed_at=datetime.utcnow()
+    )
+
+    now = datetime.utcnow()
+    ver_detail = schemas.ExtensionVersionDetailSchema(
+        id=1,
+        version=version_str,
+        scanned_at=now,
+        is_current=True,
+        permission_diff=None,
+        manifest_json=manifest_str,
+        permissions=perm_schemas,
+        findings=finding_schemas,
+        risk_score=risk_score_schema
+    )
+
+    ver_schema = schemas.ExtensionVersionSchema(
+        id=1,
+        version=version_str,
+        scanned_at=now,
+        is_current=True,
+        permission_diff=None
+    )
+
+    return schemas.ExtensionDetailSchema(
+        id=0,
+        extension_id=final_ext_id,
+        name=name,
+        developer=developer,
+        current_version=version_str,
+        first_seen=now,
+        last_scanned=now,
+        store_url=store_url,
+        logo_url=logo_url,
+        reputation=rep_schema,
+        current_version_detail=ver_detail,
+        versions=[ver_schema]
+    )
+
+@router.post("/scan", response_model=schemas.ExtensionDetailSchema)
 def scan_extension(
-    payload: schemas.ExtensionScanRequest,
-    db: Session = Depends(get_db)
+    payload: schemas.ExtensionScanRequest
 ):
     """
-    Scans a Chrome Web Store extension by ID, or checks manifest directly.
+    Statelessly scans a Chrome Web Store extension by ID or checks manifest directly.
+    Returns calculated risk report without server DB persistence.
     """
     if payload.source == "cws_id":
         cws_id = payload.value.strip()
         if len(cws_id) != 32:
             raise HTTPException(status_code=400, detail="Invalid Chrome Web Store ID format. Must be 32 characters.")
         try:
-            db_ext = perform_scan_sync(db, extension_id=cws_id)
-            return db_ext
+            return perform_scan_stateless(extension_id=cws_id)
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Scan error: {str(e)}")
             
     elif payload.source == "manifest":
         try:
-            db_ext = perform_scan_sync(db, extension_id=None, manifest_str=payload.value)
-            return db_ext
+            return perform_scan_stateless(extension_id=None, manifest_str=payload.value)
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Manifest parse error: {str(e)}")
             
     else:
         raise HTTPException(status_code=400, detail="Unsupported source. Use 'cws_id' or 'manifest'. For ZIP uploads, use /scan/file.")
 
-@router.post("/scan/file", response_model=schemas.ExtensionSchema)
+@router.post("/scan/file", response_model=schemas.ExtensionDetailSchema)
 def scan_zip_file(
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    file: UploadFile = File(...)
 ):
     """
-    Uploads and scans an extension in ZIP or CRX format.
+    Uploads and statelessly scans an extension in ZIP or CRX format.
     """
     if not file.filename.endswith((".zip", ".crx")):
         raise HTTPException(status_code=400, detail="File must be a .zip or .crx extension package.")
         
-    # Save file temporarily
     upload_dir = os.path.join(settings.DATA_DIR, "uploads")
     os.makedirs(upload_dir, exist_ok=True)
     temp_file_path = os.path.join(upload_dir, file.filename)
@@ -336,12 +502,10 @@ def scan_zip_file(
         with open(temp_file_path, "wb") as f:
             shutil.copyfileobj(file.file, f)
             
-        db_ext = perform_scan_sync(db, extension_id=None, zip_path=temp_file_path)
-        return db_ext
+        return perform_scan_stateless(extension_id=None, zip_path=temp_file_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"File scan error: {str(e)}")
     finally:
-        # Clean up temp file
         if os.path.exists(temp_file_path):
             os.remove(temp_file_path)
 

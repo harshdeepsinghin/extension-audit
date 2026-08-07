@@ -167,22 +167,7 @@ const riskWeightLabel = (w: number) => {
   return { label: "Low risk", color: "text-emerald-600" };
 };
 
-// ─── Type helpers ──────────────────────────────────────────────────────────
-interface Permission { id: number; permission_name: string; type: string; risk_weight: number; }
-interface Finding { id: number; category: string; rule_id: string; severity: string; file_path: string; line_number: number; snippet: string; description: string; }
-interface VersionSchema { id: number; version: string; scanned_at: string; is_current: boolean; permission_diff?: string; }
-interface ExtensionDetail {
-  id: number; extension_id: string; name: string; developer: string;
-  current_version: string; first_seen: string; last_scanned: string; store_url: string | null;
-  logo_url?: string | null;
-  reputation?: { store_rating: number; install_count: string; last_store_update: string | null; developer_verified: boolean; privacy_policy_url: string | null; fetched_at: string; };
-  current_version_detail?: {
-    id: number; version: string; scanned_at: string; manifest_json: string;
-    permissions: Permission[]; findings: Finding[];
-    risk_score?: { permission_score: number; code_score: number; privacy_score: number; reputation_score: number; maintenance_score: number; total_score: number; classification: string; recommendation: string; computed_at: string; };
-  };
-  versions: VersionSchema[];
-}
+// ─── Type helpers & Badge utilities ──────────────────────────────────────────
 
 const severityStyle = (sev: string) => {
   const m: Record<string, string> = {
@@ -279,8 +264,12 @@ function PermissionRow({ p }: { p: Permission }) {
   );
 }
 
+import {
+  getExtensionById, saveExtension, deleteExtension as removeExtensionFromDB, ExtensionDetail, Permission, Finding
+} from "@/lib/db";
+
 // ─── Main component ────────────────────────────────────────────────────────
-export default function ExtensionDetail() {
+export default function ExtensionDetailPage() {
   const { id } = useParams();
   const router = useRouter();
   const [ext, setExt] = useState<ExtensionDetail | null>(null);
@@ -293,9 +282,12 @@ export default function ExtensionDetail() {
   const fetchDetail = async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
-      const res = await fetch(`${API_BASE}/extensions/${id}`);
-      if (!res.ok) throw new Error("Extension not found.");
-      setExt(await res.json());
+      const targetId = Number(id);
+      if (isNaN(targetId)) throw new Error("Invalid extension ID.");
+
+      const data = await getExtensionById(targetId);
+      if (!data) throw new Error("Extension profile not found in local storage.");
+      setExt(data);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Extension not found.");
@@ -316,8 +308,7 @@ export default function ExtensionDetail() {
     if (!ext) return;
     setDeleting(true);
     try {
-      const res = await fetch(`${API_BASE}/extensions/${ext.id}`, { method: "DELETE" });
-      if (!res.ok && res.status !== 204) throw new Error("Delete failed");
+      await removeExtensionFromDB(ext.id);
       router.push("/extensions");
     } catch (err) {
       alert("Failed to delete: " + (err instanceof Error ? err.message : String(err)));
@@ -329,8 +320,15 @@ export default function ExtensionDetail() {
     if (!ext) return;
     try {
       setRescanning(true);
-      const res = await fetch(`${API_BASE}/extensions/${ext.id}/rescan`, { method: "POST" });
+      const res = await fetch(`${API_BASE}/extensions/scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: "cws_id", value: ext.extension_id }),
+      });
       if (!res.ok) { const d = await res.json(); throw new Error(d.detail || "Rescan failed"); }
+      const freshData = await res.json();
+      freshData.id = ext.id; // Preserve local ID
+      await saveExtension(freshData);
       await fetchDetail(true);
     } catch (err) {
       alert("Rescan failed: " + (err instanceof Error ? err.message : String(err)));

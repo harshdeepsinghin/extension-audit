@@ -35,6 +35,11 @@ interface Extension {
   };
 }
 
+import {
+  getAllExtensions, saveExtension, deleteExtension as removeExtensionFromDB,
+  updateExtensionMetadata as editExtensionInDB, getPermissionHeatmap, ExtensionDetail
+} from "@/lib/db";
+
 interface DiscoveredExtension {
   id: string;
   name: string;
@@ -72,7 +77,7 @@ const recColor = (rec: string) => {
 
 export default function ExtensionsList() {
   const router = useRouter();
-  const [extensions, setExtensions] = useState<Extension[]>([]);
+  const [extensions, setExtensions] = useState<ExtensionDetail[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -99,11 +104,11 @@ export default function ExtensionsList() {
   const autoFetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Delete
-  const [deleteTarget, setDeleteTarget] = useState<Extension | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExtensionDetail | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   // Edit modal
-  const [editTarget, setEditTarget] = useState<Extension | null>(null);
+  const [editTarget, setEditTarget] = useState<ExtensionDetail | null>(null);
   const [editName, setEditName] = useState("");
   const [editDeveloper, setEditDeveloper] = useState("");
   const [editStoreUrl, setEditStoreUrl] = useState("");
@@ -119,16 +124,34 @@ export default function ExtensionsList() {
   const fetchExtensions = useCallback(async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
-      const params = new URLSearchParams();
-      if (search) params.append("search", search);
-      if (riskFilter && riskFilter !== "ALL") params.append("risk", riskFilter);
-      if (permFilter && permFilter !== "ALL") params.append("permission", permFilter);
-      const res = await fetch(`${API_BASE}/extensions?` + params.toString());
-      if (!res.ok) throw new Error("Failed to fetch extensions");
-      setExtensions(await res.json());
+      const all = await getAllExtensions();
+
+      let filtered = all;
+      if (search) {
+        const q = search.toLowerCase();
+        filtered = filtered.filter(e =>
+          e.name?.toLowerCase().includes(q) ||
+          e.developer?.toLowerCase().includes(q) ||
+          e.extension_id?.toLowerCase().includes(q)
+        );
+      }
+
+      if (riskFilter && riskFilter !== "ALL") {
+        filtered = filtered.filter(e =>
+          e.current_version_detail?.risk_score?.classification?.toLowerCase() === riskFilter.toLowerCase()
+        );
+      }
+
+      if (permFilter && permFilter !== "ALL") {
+        filtered = filtered.filter(e =>
+          e.current_version_detail?.permissions?.some(p => p.permission_name === permFilter)
+        );
+      }
+
+      setExtensions(filtered);
       setError(null);
     } catch {
-      setError("Failed to load extensions list.");
+      setError("Failed to load extensions from local storage.");
     } finally {
       setLoading(false);
     }
@@ -136,11 +159,8 @@ export default function ExtensionsList() {
 
   const fetchPermissions = async () => {
     try {
-      const res = await fetch(`${API_BASE}/dashboard/heatmap`);
-      if (res.ok) {
-        const data = await res.json();
-        setAvailablePermissions(data.map((i: { permission_name: string }) => i.permission_name));
-      }
+      const data = await getPermissionHeatmap();
+      setAvailablePermissions(data.map(i => i.permission_name));
     } catch {}
   };
 
@@ -202,15 +222,12 @@ export default function ExtensionsList() {
     else { setSortKey(key); setSortDir("asc"); }
   };
 
-  // SortIcon component is declared outside ExtensionsList to avoid unstable nesting
-
   // Delete handler
   const handleDelete = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      const res = await fetch(`${API_BASE}/extensions/${deleteTarget.id}`, { method: "DELETE" });
-      if (!res.ok && res.status !== 204) throw new Error("Delete failed");
+      await removeExtensionFromDB(deleteTarget.id);
       setDeleteTarget(null);
       fetchExtensions(true);
     } catch (err) {
@@ -221,7 +238,7 @@ export default function ExtensionsList() {
   };
 
   // Edit handler
-  const openEdit = (ext: Extension) => {
+  const openEdit = (ext: ExtensionDetail) => {
     setEditTarget(ext);
     setEditName(ext.name);
     setEditDeveloper(ext.developer);
@@ -232,12 +249,11 @@ export default function ExtensionsList() {
     if (!editTarget) return;
     setSaving(true);
     try {
-      const res = await fetch(`${API_BASE}/extensions/${editTarget.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: editName, developer: editDeveloper, store_url: editStoreUrl || null }),
+      await editExtensionInDB(editTarget.id, {
+        name: editName,
+        developer: editDeveloper,
+        store_url: editStoreUrl || null
       });
-      if (!res.ok) throw new Error("Update failed");
       setEditTarget(null);
       fetchExtensions(true);
     } catch (err) {
@@ -323,7 +339,8 @@ export default function ExtensionsList() {
       }
       if (!res.ok) { const d = await res.json(); throw new Error(d.detail || "Scan failed"); }
       const data = await res.json();
-      scannedExtIdRef.current = data.id ?? null;
+      const savedExt = await saveExtension(data);
+      scannedExtIdRef.current = savedExt.id;
     } catch (err) {
       apiErrorRef.current = err instanceof Error ? err.message : String(err);
     }
@@ -390,10 +407,14 @@ export default function ExtensionsList() {
     for (let i = 0; i < selected.length; i++) {
       setImportProgress(i + 1);
       try {
-        await fetch(`${API_BASE}/extensions/scan`, {
+        const res = await fetch(`${API_BASE}/extensions/scan`, {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ source: "cws_id", value: selected[i].id }),
         });
+        if (res.ok) {
+          const extData = await res.json();
+          await saveExtension(extData);
+        }
       } catch {}
     }
     setFetchingState("idle");

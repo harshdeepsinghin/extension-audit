@@ -26,6 +26,8 @@ interface Extension {
   store_url: string;
 }
 
+import { getDashboardSummary, getPermissionHeatmap, saveExtension, ExtensionDetail } from "@/lib/db";
+
 interface SummaryData {
   total_extensions: number;
   safe_count: number;
@@ -35,7 +37,7 @@ interface SummaryData {
   critical_count: number;
   avg_risk_score: number;
   most_requested_risky_permission: string | null;
-  top_risky_extensions: Extension[];
+  top_risky_extensions: ExtensionDetail[];
 }
 
 interface HeatmapItem {
@@ -51,7 +53,6 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-
   // Import prompt states
   const [showImportPrompt, setShowImportPrompt] = useState(false);
   const [importState, setImportState] = useState<"idle" | "requesting" | "results" | "importing" | "success">("idle");
@@ -63,21 +64,15 @@ export default function Dashboard() {
   const fetchDashboardData = async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
-      const [resSum, resHeat] = await Promise.all([
-        fetch(`${API_BASE}/dashboard/summary`),
-        fetch(`${API_BASE}/dashboard/heatmap`),
+      const [sumData, heatData] = await Promise.all([
+        getDashboardSummary(),
+        getPermissionHeatmap(),
       ]);
-      if (!resSum.ok) throw new Error("Failed to fetch dashboard summary.");
-      const sumData = await resSum.json();
       setSummary(sumData);
-
-      if (resHeat.ok) {
-        const heatData = await resHeat.json();
-        setHeatmap(heatData.slice(0, 8));
-      }
+      setHeatmap(heatData.slice(0, 8));
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not connect to the backend API. Please ensure the service is running.");
+      setError(err instanceof Error ? err.message : "Failed to load dashboard data from local browser storage.");
     } finally {
       setLoading(false);
     }
@@ -157,11 +152,15 @@ export default function Dashboard() {
       setImportProgress(i + 1);
       setImportingExtName(selected[i].name);
       try {
-        await fetch(`${API_BASE}/extensions/scan`, {
+        const res = await fetch(`${API_BASE}/extensions/scan`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ source: "cws_id", value: selected[i].id }),
         });
+        if (res.ok) {
+          const extData = await res.json();
+          await saveExtension(extData);
+        }
       } catch (err) {
         console.error("Failed to import extension:", selected[i].name, err);
       }

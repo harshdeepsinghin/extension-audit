@@ -9,8 +9,12 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { API_BASE } from "@/lib/config";
 
+import {
+  getAllEmployees, saveEmployee, getAllExtensions, saveExtension, ExtensionDetail
+} from "@/lib/db";
+
 interface Extension { id: number; extension_id: string; name: string; developer: string; current_version: string; }
-interface Employee { id: number; name: string; email: string; department: string; extensions: Extension[]; max_risk_score: number; risk_classification: string; }
+interface EmployeeView { id: number; name: string; email: string; department: string; extensions: ExtensionDetail[]; max_risk_score: number; risk_classification: string; }
 
 const riskBadge = (cls: string) => {
   const m: Record<string, string> = { safe: "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100", low: "bg-blue-50 text-blue-700 ring-1 ring-blue-100", medium: "bg-amber-50 text-amber-700 ring-1 ring-amber-100", high: "bg-orange-50 text-orange-700 ring-1 ring-orange-100", critical: "bg-rose-50 text-rose-700 ring-1 ring-rose-100" };
@@ -18,7 +22,7 @@ const riskBadge = (cls: string) => {
 };
 
 export default function EmployeesRoster() {
-  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [employees, setEmployees] = useState<EmployeeView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -30,12 +34,51 @@ export default function EmployeesRoster() {
   const fetchEmployees = async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
-      const res = await fetch(`${API_BASE}/employees`);
-      if (!res.ok) throw new Error("Failed to fetch employees");
-      setEmployees(await res.json());
+      const [rawEmployees, allExts] = await Promise.all([
+        getAllEmployees(),
+        getAllExtensions(),
+      ]);
+
+      const extMapByCwsId: Record<string, ExtensionDetail> = {};
+      allExts.forEach(e => {
+        if (e.extension_id) extMapByCwsId[e.extension_id] = e;
+      });
+
+      const processed: EmployeeView[] = rawEmployees.map(emp => {
+        const empExts: ExtensionDetail[] = [];
+        let maxScore = 0;
+
+        (emp.extension_ids || []).forEach(extId => {
+          const found = extMapByCwsId[extId];
+          if (found) {
+            empExts.push(found);
+            const score = found.current_version_detail?.risk_score?.total_score || 0;
+            if (score > maxScore) maxScore = score;
+          }
+        });
+
+        let cls = "Safe";
+        if (maxScore > 80) cls = "Critical";
+        else if (maxScore > 60) cls = "High";
+        else if (maxScore > 40) cls = "Medium";
+        else if (maxScore > 20) cls = "Low";
+
+        return {
+          id: emp.id,
+          name: emp.name,
+          email: emp.email,
+          department: emp.department,
+          extensions: empExts,
+          max_risk_score: maxScore,
+          risk_classification: cls,
+        };
+      });
+
+      processed.sort((a, b) => b.max_risk_score - a.max_risk_score);
+      setEmployees(processed);
       setError(null);
     } catch (err) {
-      setError("Failed to load employees roster.");
+      setError("Failed to load employees roster from local browser storage.");
     } finally {
       setLoading(false);
     }
@@ -54,15 +97,62 @@ export default function EmployeesRoster() {
     if (!uploadFile) return;
     setUploading(true);
     setUploadStatus(null);
-    const form = new FormData();
-    form.append("file", uploadFile);
+
     try {
-      const res = await fetch(`${API_BASE}/employees/import`, { method: "POST", body: form });
-      if (!res.ok) { const d = await res.json(); throw new Error(d.detail || "Upload failed"); }
-      const result = await res.json();
-      setUploadStatus(`Imported ${result.imported_rows} records successfully`);
+      const text = await uploadFile.text();
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (lines.length < 1) throw new Error("CSV file is empty.");
+
+      let importedCount = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const row = lines[i].split(",").map(c => c.trim());
+        if (i === 0 && row[0].toLowerCase().includes("name")) continue; // Skip header
+        if (row.length < 2) continue;
+
+        const name = row[0];
+        const email = row[1];
+        const dept = row[2] || "General";
+        const extId = row[3] || null;
+
+        if (!email || !email.includes("@")) continue;
+
+        const existingEmps = await getAllEmployees();
+        let emp = existingEmps.find(e => e.email === email);
+        if (!emp) {
+          emp = {
+            id: 0,
+            name,
+            email,
+            department: dept,
+            extension_ids: extId && extId.length === 32 ? [extId] : [],
+          };
+        } else {
+          if (extId && extId.length === 32 && !emp.extension_ids.includes(extId)) {
+            emp.extension_ids.push(extId);
+          }
+        }
+        await saveEmployee(emp);
+
+        // Statelessly scan new extension if CWS ID is provided
+        if (extId && extId.length === 32) {
+          try {
+            const res = await fetch(`${API_BASE}/extensions/scan`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ source: "cws_id", value: extId }),
+            });
+            if (res.ok) {
+              const extData = await res.json();
+              await saveExtension(extData);
+            }
+          } catch {}
+        }
+        importedCount++;
+      }
+
+      setUploadStatus(`Imported ${importedCount} records successfully.`);
       setUploadFile(null);
-      setTimeout(() => { setUploadStatus(null); fetchEmployees(true); }, 2500);
+      setTimeout(() => { setUploadStatus(null); fetchEmployees(true); }, 1500);
     } catch (err) {
       setUploadStatus("Error: " + (err instanceof Error ? err.message : String(err)));
     } finally {
