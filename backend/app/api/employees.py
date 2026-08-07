@@ -141,12 +141,17 @@ def import_roster(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"CSV import failed: {str(e)}")
 
+from sqlalchemy.orm import Session, joinedload, selectinload
+
 @router.get("", response_model=List[schemas.EmployeeDetailSchema])
 def list_employees(db: Session = Depends(get_db)):
     """
     Lists all employees in the roster with their associated extensions, max risk score, and classification.
+    Eagerly loads extension relationships to eliminate N+1 database roundtrips.
     """
-    employees = db.query(models.Employee).all()
+    employees = db.query(models.Employee).options(
+        selectinload(models.Employee.extensions).selectinload(models.Extension.versions).joinedload(models.ExtensionVersion.risk_score)
+    ).all()
     results = []
     
     for emp in employees:
@@ -164,11 +169,8 @@ def list_employees(db: Session = Depends(get_db)):
             # Add to list
             emp_detail.extensions.append(schemas.ExtensionSchema.from_orm(ext))
             
-            # Fetch current version score
-            curr_ver = db.query(models.ExtensionVersion).filter(
-                models.ExtensionVersion.extension_id == ext.id,
-                models.ExtensionVersion.is_current == True
-            ).first()
+            # Get current version score from memory
+            curr_ver = next((v for v in ext.versions if v.is_current), None)
             
             if curr_ver and curr_ver.risk_score:
                 score = curr_ver.risk_score.total_score

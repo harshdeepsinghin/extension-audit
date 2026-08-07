@@ -32,12 +32,12 @@ class ExtensionVersion(Base):
     __tablename__ = "extension_versions"
 
     id = Column(Integer, primary_key=True, index=True)
-    extension_id = Column(Integer, ForeignKey("extensions.id", ondelete="CASCADE"), nullable=False)
+    extension_id = Column(Integer, ForeignKey("extensions.id", ondelete="CASCADE"), nullable=False, index=True)
     version = Column(String, nullable=False)
     manifest_json = Column(Text) # Stored as text (JSON string)
     scanned_at = Column(DateTime, default=datetime.utcnow)
     permission_diff = Column(Text, nullable=True) # JSON details of changes
-    is_current = Column(Boolean, default=True)
+    is_current = Column(Boolean, default=True, index=True)
 
     # Relationships
     extension = relationship("Extension", back_populates="versions")
@@ -49,10 +49,10 @@ class Permission(Base):
     __tablename__ = "permissions"
 
     id = Column(Integer, primary_key=True, index=True)
-    extension_version_id = Column(Integer, ForeignKey("extension_versions.id", ondelete="CASCADE"), nullable=False)
-    permission_name = Column(String, nullable=False)
+    extension_version_id = Column(Integer, ForeignKey("extension_versions.id", ondelete="CASCADE"), nullable=False, index=True)
+    permission_name = Column(String, nullable=False, index=True)
     type = Column(String, nullable=False) # 'api' or 'host'
-    risk_weight = Column(Integer, default=0)
+    risk_weight = Column(Integer, default=0, index=True)
 
     # Relationships
     version = relationship("ExtensionVersion", back_populates="permissions")
@@ -61,7 +61,7 @@ class Finding(Base):
     __tablename__ = "findings"
 
     id = Column(Integer, primary_key=True, index=True)
-    extension_version_id = Column(Integer, ForeignKey("extension_versions.id", ondelete="CASCADE"), nullable=False)
+    extension_version_id = Column(Integer, ForeignKey("extension_versions.id", ondelete="CASCADE"), nullable=False, index=True)
     category = Column(String, nullable=False) # 'code', 'privacy', 'network'
     rule_id = Column(String, nullable=False)
     severity = Column(String, nullable=False) # 'Low', 'Medium', 'High', 'Critical'

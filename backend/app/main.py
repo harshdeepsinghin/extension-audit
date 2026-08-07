@@ -28,17 +28,15 @@ app = FastAPI(
 )
 
 # Configure CORS Middleware
-# Next.js frontend is typically on localhost:3000
-origins = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:8000",
-    "http://127.0.0.1:8000"
-]
+allowed_origins_raw = settings.ALLOWED_ORIGINS
+if allowed_origins_raw == "*":
+    origins = ["*"]
+else:
+    origins = [o.strip() for o.strip() in allowed_origins_raw.split(",") if o.strip()]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # Allow all origins for dev/demo, can narrow for production
+    allow_origins=origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

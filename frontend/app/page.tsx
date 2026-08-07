@@ -50,7 +50,7 @@ export default function Dashboard() {
   const [heatmap, setHeatmap] = useState<HeatmapItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [seeding, setSeeding] = useState(false);
+
 
   // Import prompt states
   const [showImportPrompt, setShowImportPrompt] = useState(false);
@@ -63,12 +63,14 @@ export default function Dashboard() {
   const fetchDashboardData = async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
-      const resSum = await fetch(`${API_BASE}/dashboard/summary`);
+      const [resSum, resHeat] = await Promise.all([
+        fetch(`${API_BASE}/dashboard/summary`),
+        fetch(`${API_BASE}/dashboard/heatmap`),
+      ]);
       if (!resSum.ok) throw new Error("Failed to fetch dashboard summary.");
       const sumData = await resSum.json();
       setSummary(sumData);
 
-      const resHeat = await fetch(`${API_BASE}/dashboard/heatmap`);
       if (resHeat.ok) {
         const heatData = await resHeat.json();
         setHeatmap(heatData.slice(0, 8));
@@ -176,18 +178,6 @@ export default function Dashboard() {
     }, 1500);
   };
 
-  const handleSeed = async () => {
-    try {
-      setSeeding(true);
-      const res = await fetch(`${API_BASE}/dashboard/seed`, { method: "POST" });
-      if (!res.ok) throw new Error("Failed to seed data");
-      await fetchDashboardData(true);
-    } catch (err) {
-      alert("Error seeding data: " + (err instanceof Error ? err.message : String(err)));
-    } finally {
-      setSeeding(false);
-    }
-  };
 
   if (loading) {
     return (
@@ -219,16 +209,12 @@ export default function Dashboard() {
         </div>
         <h2 className="text-xl font-semibold text-slate-800 mb-2">Welcome to ExtensionAudit</h2>
         <p className="text-sm text-slate-500 max-w-md mx-auto mb-7 leading-relaxed">
-          Initialize with a demonstration dataset to see risk scores, extension profiles, and employee audit profiles.
+          No extensions have been audited yet. Scan extensions by Chrome Web Store ID, file package, or auto-fetch active extensions to begin security posture monitoring.
         </p>
         <div className="flex justify-center gap-3">
-          <Button onClick={handleSeed} disabled={seeding} className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm">
-            <Database className="w-4 h-4 mr-2" />
-            {seeding ? "Importing..." : "Load demo data"}
-          </Button>
           <Link href="/extensions">
-            <Button variant="outline" className="text-sm border-slate-200 text-slate-600 hover:bg-slate-50">
-              Browse extensions
+            <Button className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm">
+              Scan your first extension
               <ArrowRight className="w-4 h-4 ml-2" />
             </Button>
           </Link>

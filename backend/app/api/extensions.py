@@ -345,6 +345,8 @@ def scan_zip_file(
         if os.path.exists(temp_file_path):
             os.remove(temp_file_path)
 
+from sqlalchemy.orm import Session, joinedload, selectinload
+
 @router.get("", response_model=List[schemas.ExtensionDetailSchema])
 def list_extensions(
     risk: Optional[str] = None,
@@ -354,8 +356,16 @@ def list_extensions(
 ):
     """
     Lists extensions with optional filters for risk level, permission name, and text search.
+    Eagerly loads relationships for maximum query performance.
     """
-    query = db.query(models.Extension)
+    query = db.query(models.Extension).options(
+        joinedload(models.Extension.reputation),
+        selectinload(models.Extension.versions).options(
+            joinedload(models.ExtensionVersion.risk_score),
+            selectinload(models.ExtensionVersion.permissions),
+            selectinload(models.ExtensionVersion.findings)
+        )
+    )
     
     if search:
         search_filter = f"%{search}%"
@@ -369,11 +379,8 @@ def list_extensions(
     results = []
     
     for ext in extensions:
-        # Fetch current version
-        curr_ver = db.query(models.ExtensionVersion).filter(
-            models.ExtensionVersion.extension_id == ext.id,
-            models.ExtensionVersion.is_current == True
-        ).first()
+        # Get current version from memory
+        curr_ver = next((v for v in ext.versions if v.is_current), None)
         
         if not curr_ver:
             continue
@@ -384,10 +391,7 @@ def list_extensions(
             
         # Apply permission filter
         if permission:
-            has_perm = db.query(models.Permission).filter(
-                models.Permission.extension_version_id == curr_ver.id,
-                models.Permission.permission_name == permission
-            ).first()
+            has_perm = any(p.permission_name == permission for p in curr_ver.permissions)
             if not has_perm:
                 continue
                 
@@ -421,9 +425,7 @@ def list_extensions(
         ext_schema.current_version_detail = ver_detail
         
         # History list
-        history = db.query(models.ExtensionVersion).filter(
-            models.ExtensionVersion.extension_id == ext.id
-        ).order_by(models.ExtensionVersion.scanned_at.desc()).all()
+        history = sorted(ext.versions, key=lambda v: v.scanned_at, reverse=True)
         ext_schema.versions = [schemas.ExtensionVersionSchema.from_orm(v) for v in history]
         
         results.append(ext_schema)
@@ -434,16 +436,22 @@ def list_extensions(
 def get_extension_detail(id: int, db: Session = Depends(get_db)):
     """
     Fetches details of a specific extension by database ID.
+    Eagerly loads all version, permission, finding, and reputation relationships.
     """
-    ext = db.query(models.Extension).filter(models.Extension.id == id).first()
+    ext = db.query(models.Extension).options(
+        joinedload(models.Extension.reputation),
+        selectinload(models.Extension.versions).options(
+            joinedload(models.ExtensionVersion.risk_score),
+            selectinload(models.ExtensionVersion.permissions),
+            selectinload(models.ExtensionVersion.findings)
+        )
+    ).filter(models.Extension.id == id).first()
+    
     if not ext:
         raise HTTPException(status_code=404, detail="Extension not found.")
         
-    # Get current version
-    curr_ver = db.query(models.ExtensionVersion).filter(
-        models.ExtensionVersion.extension_id == ext.id,
-        models.ExtensionVersion.is_current == True
-    ).first()
+    # Get current version from pre-loaded versions
+    curr_ver = next((v for v in ext.versions if v.is_current), None)
     
     ext_schema = schemas.ExtensionDetailSchema.from_orm(ext)
     
@@ -471,10 +479,8 @@ def get_extension_detail(id: int, db: Session = Depends(get_db)):
         )
         ext_schema.current_version_detail = ver_detail
         
-    # Load all version history
-    history = db.query(models.ExtensionVersion).filter(
-        models.ExtensionVersion.extension_id == ext.id
-    ).order_by(models.ExtensionVersion.scanned_at.desc()).all()
+    # Load all version history from pre-loaded versions
+    history = sorted(ext.versions, key=lambda v: v.scanned_at, reverse=True)
     ext_schema.versions = [schemas.ExtensionVersionSchema.from_orm(v) for v in history]
     
     return ext_schema

@@ -144,10 +144,13 @@ export default function ExtensionsList() {
     } catch {}
   };
 
+  useEffect(() => {
+    fetchPermissions();
+  }, []);
+
   useEffect(() => { 
     const timer = setTimeout(() => {
       fetchExtensions(false); 
-      fetchPermissions(); 
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -718,7 +721,6 @@ export default function ExtensionsList() {
             </DialogTitle>
             <DialogDescription className="text-sm text-slate-500 mt-1">
               Discover extensions active in your browser and import their security profiles.
-              <span className="block mt-1.5 text-xs text-amber-600 bg-amber-50 px-2 py-1 rounded-md">Demo mode — showing a curated list of common extensions for testing.</span>
             </DialogDescription>
           </div>
 
