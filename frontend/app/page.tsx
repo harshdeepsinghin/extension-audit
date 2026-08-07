@@ -362,7 +362,7 @@ export default function Dashboard() {
                 <TableCell className="py-3.5 px-5 text-sm text-slate-500 text-right">{ext.current_version}</TableCell>
               </TableRow>
             ))}
-            {summary.top_risky_extensions.length === 0 && (
+            {(summary?.top_risky_extensions || []).length === 0 && (
               <TableRow>
                 <TableCell colSpan={4} className="py-8 text-center text-sm text-slate-400">No high-risk extensions found.</TableCell>
               </TableRow>
@@ -390,21 +390,21 @@ export default function Dashboard() {
           {importState === "results" && (
             <div className="space-y-4 mt-2">
               <div className="flex items-center justify-between text-xs text-slate-500 font-medium pb-2 border-b">
-                <span>Discovered Extensions ({discoveredExtensions.length})</span>
+                <span>Discovered Extensions ({(discoveredExtensions || []).length})</span>
                 <button 
                   onClick={() => {
-                    const allChecked = discoveredExtensions.every(e => e.isChecked);
-                    setDiscoveredExtensions(prev => prev.map(e => ({ ...e, isChecked: !allChecked })));
+                    const allChecked = (discoveredExtensions || []).every(e => e.isChecked);
+                    setDiscoveredExtensions(prev => (prev || []).map(e => ({ ...e, isChecked: !allChecked })));
                   }}
                   className="text-indigo-600 hover:text-indigo-700 transition-colors"
                 >
-                  {discoveredExtensions.every(e => e.isChecked) ? "Deselect All" : "Select All"}
+                  {(discoveredExtensions || []).every(e => e.isChecked) ? "Deselect All" : "Select All"}
                 </button>
               </div>
 
               {/* Scroll-limited list container */}
               <div className="max-h-60 overflow-y-auto pr-1 space-y-2">
-                {discoveredExtensions.map((ext) => (
+                {(discoveredExtensions || []).map((ext) => (
                   <label key={ext.id} className="flex items-start gap-3 p-2.5 rounded-lg border border-slate-100 hover:bg-slate-50 transition-colors cursor-pointer">
                     <input 
                       type="checkbox" 
@@ -426,10 +426,10 @@ export default function Dashboard() {
                 </Button>
                 <Button 
                   onClick={handleImportChecked} 
-                  disabled={!discoveredExtensions.some(e => e.isChecked)}
+                  disabled={!(discoveredExtensions || []).some(e => e.isChecked)}
                   className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium disabled:opacity-50"
                 >
-                  Import Selected ({discoveredExtensions.filter(e => e.isChecked).length})
+                  Import Selected ({(discoveredExtensions || []).filter(e => e.isChecked).length})
                 </Button>
               </div>
             </div>
