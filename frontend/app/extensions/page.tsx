@@ -357,16 +357,6 @@ export default function ExtensionsList() {
     }
   };
 
-  // Auto-fetch
-  const commonExtensions = [
-    { id: "cjpalhdlnbpafiamejdnhcphjbkeiagm", name: "uBlock Origin", developer: "Raymond Hill", isChecked: true },
-    { id: "nkbihfbeogaeaoehlefnkodbefgpgknn", name: "MetaMask", developer: "metamask.io", isChecked: true },
-    { id: "kbfnbcaeplbciosnjhljdbhhokecjoba", name: "Grammarly", developer: "Grammarly Inc.", isChecked: false },
-    { id: "gighmmpiobklfepjocnamgkkbiglidom", name: "AdBlock Plus", developer: "adblockplus.org", isChecked: false },
-    { id: "pccascbofommdgagneaebbgoameamjdo", name: "Zoom Scheduler", developer: "zoom.us", isChecked: true },
-    { id: "aapocagodbhgbgihnbembjjgchibocic", name: "Google Translate", developer: "Google", isChecked: false },
-  ];
-
   const handleAutoFetch = () => {
     setIsFetchOpen(true);
     setFetchingState("scanning");
@@ -381,18 +371,18 @@ export default function ExtensionsList() {
         autoFetchTimerRef.current = null;
         setFetchingState(current => {
           if (current === "scanning") {
-            setDiscoveredExtensions(commonExtensions);
+            setDiscoveredExtensions([]);
             return "results";
           }
           return current;
         });
       }, 3000);
     } else {
-      // Extension not detected, fall back to default mock list
+      // Extension not detected, return empty list
       setTimeout(() => {
-        setDiscoveredExtensions(commonExtensions);
+        setDiscoveredExtensions([]);
         setFetchingState("results");
-      }, 1500);
+      }, 1000);
     }
   };
 
