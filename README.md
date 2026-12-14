@@ -7,9 +7,9 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab.svg)](https://www.python.org/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org/)
 
-![Scan flow — demo data](docs/assets/scan-flow.gif)
+![Annotated scan flow — demo data](docs/assets/scan-flow.gif)
 
-*Scan flow — demo data.*
+*Annotated walkthrough: scan by store ID → background analysis → score and recommendation. Demo data.*
 
 ## What it does
 
