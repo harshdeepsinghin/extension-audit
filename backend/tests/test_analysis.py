@@ -116,3 +116,42 @@ def test_maintenance_score_uses_current_date():
     assert calculate_maintenance_score("June 2028", now=now) == 60.0
     assert calculate_maintenance_score("June 2027", now=now) == 100.0
     assert calculate_maintenance_score(None, now=now) == 30.0
+
+
+def test_risk_score_exact_values_and_classification():
+    permissions = [
+        {"permission_name": "storage", "type": "api", "risk_weight": 5},
+        {"permission_name": "cookies", "type": "api", "risk_weight": 30},
+    ]
+    findings = [
+        {"category": "code", "rule_id": "eval_usage", "severity": "High"},
+        {"category": "privacy", "rule_id": "analytics_trackers", "severity": "Medium"},
+    ]
+    reputation = {
+        "fetched_successfully": True,
+        "store_rating": 4.5,
+        "install_count": "100,000+",
+        "last_store_update": "June 2026",
+        "developer_verified": True,
+    }
+
+    scores = calculate_risk_scores(permissions, findings, reputation)
+
+    assert scores["permission_score"] == 35.0
+    assert scores["code_score"] == 50.0
+    assert scores["privacy_score"] == 20.0
+    assert scores["reputation_score"] == 3.3
+    assert scores["maintenance_score"] == 0.0
+    assert scores["total_score"] == 29.0
+    assert scores["classification"] == "Low"
+
+
+def test_missing_reputation_uses_documented_fallback_weights():
+    scores = calculate_risk_scores(
+        [{"permission_name": "cookies", "type": "api", "risk_weight": 30}],
+        [{"category": "code", "rule_id": "eval_usage", "severity": "High"}],
+        None,
+    )
+    expected = round(30 * 0.40 + 35 * 0.40 + 0 * 0.20, 1)
+    assert scores["total_score"] == expected
+    assert scores["reputation_score"] == 0.0
