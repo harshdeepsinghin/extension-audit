@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import shutil
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
@@ -14,8 +15,24 @@ from app.analysis.js_scanner import JSScanner, extract_crx_or_zip
 from app.analysis.reputation import fetch_cws_reputation, download_crx_from_cws
 from app.analysis.risk_engine import calculate_risk_scores
 from app.analysis.recommendation import get_recommendation, get_recommendation_explanation
+from app.services.scan_tasks import get_or_create_placeholder_extension, background_scan_cws_extension
 
 router = APIRouter(prefix="/extensions", tags=["Extensions"])
+
+# Chrome extension IDs are always 32 lowercase characters in the range a-p
+# (each character encodes a hex nibble 0-9/a-f mapped to a-p).
+CWS_ID_PATTERN = re.compile(r"[a-p]{32}")
+
+def extract_cws_extension_id(value: str) -> Optional[str]:
+    """
+    Accepts either a bare 32-character Chrome Web Store extension ID or a
+    full store URL (chromewebstore.google.com/detail/..., chrome.google.com/webstore/detail/...,
+    with or without a slug/query string) and returns the extracted ID, or None if not found.
+    """
+    if not value:
+        return None
+    match = CWS_ID_PATTERN.search(value.strip().lower())
+    return match.group(0) if match else None
 
 def perform_scan_sync(
     db: Session,
@@ -291,21 +308,25 @@ def perform_scan_sync(
 @router.post("/scan", response_model=schemas.ExtensionSchema)
 def scan_extension(
     payload: schemas.ExtensionScanRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db)
 ):
     """
     Scans a Chrome Web Store extension by ID, or checks manifest directly.
+
+    For cws_id, the reputation scrape + CRX download + code scan involve several
+    seconds of network I/O, so this returns a placeholder row immediately and runs
+    the actual scan in the background. Callers should refresh (or poll) the
+    extension to see it fill in once the background scan completes.
     """
     if payload.source == "cws_id":
-        cws_id = payload.value.strip()
-        if len(cws_id) != 32:
-            raise HTTPException(status_code=400, detail="Invalid Chrome Web Store ID format. Must be 32 characters.")
-        try:
-            db_ext = perform_scan_sync(db, extension_id=cws_id)
-            return db_ext
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Scan error: {str(e)}")
-            
+        cws_id = extract_cws_extension_id(payload.value)
+        if not cws_id:
+            raise HTTPException(status_code=400, detail="Invalid Chrome Web Store ID or URL. Provide a 32-character extension ID or a Chrome Web Store listing URL.")
+        db_ext = get_or_create_placeholder_extension(db, cws_id)
+        background_tasks.add_task(background_scan_cws_extension, cws_id)
+        return db_ext
+
     elif payload.source == "manifest":
         try:
             db_ext = perform_scan_sync(db, extension_id=None, manifest_str=payload.value)

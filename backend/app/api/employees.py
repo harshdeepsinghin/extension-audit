@@ -6,31 +6,9 @@ from typing import List, Optional
 
 from app.db import get_db
 from app import models, schemas
-from app.api.extensions import perform_scan_sync
+from app.services.scan_tasks import get_or_create_placeholder_extension, background_scan_cws_extension
 
 router = APIRouter(prefix="/employees", tags=["Employees"])
-
-def background_scan_cws_extension(db_session_factory, extension_id: str):
-    """
-    Background job helper to scan CWS extension by ID.
-    We pass a db session factory or open/close a new session to avoid thread sharing.
-    """
-    from app.db import SessionLocal
-    db = SessionLocal()
-    try:
-        # Check if it was already scanned by another task
-        ext = db.query(models.Extension).filter(models.Extension.extension_id == extension_id).first()
-        # If the name is placeholder and starts with "Fetching", scan it
-        if ext and (ext.name == f"Fetching details for {extension_id}" or not ext.versions):
-            try:
-                perform_scan_sync(db, extension_id=extension_id)
-            except Exception as e:
-                print(f"Background scan failed for {extension_id}: {e}")
-                # Update placeholder name to reflect scan error
-                ext.name = f"Scan failed for {extension_id}"
-                db.commit()
-    finally:
-        db.close()
 
 @router.post("/import")
 def import_roster(
@@ -97,19 +75,14 @@ def import_roster(
                 
             # 2. Get or create extension placeholder if ID given
             if ext_id and len(ext_id) == 32:
-                extension = db.query(models.Extension).filter(models.Extension.extension_id == ext_id).first()
-                if not extension:
-                    extension = models.Extension(
-                        extension_id=ext_id,
-                        name=f"Fetching details for {ext_id}",
-                        developer="Pending Scan",
-                        current_version="0.0.0"
-                    )
-                    db.add(extension)
-                    db.commit()
-                    db.refresh(extension)
-                    
-                    # Queue for background scanning
+                needs_scan = db.query(models.Extension).filter(
+                    models.Extension.extension_id == ext_id,
+                    models.Extension.versions.any()
+                ).first() is None
+                extension = get_or_create_placeholder_extension(db, ext_id)
+                if needs_scan:
+                    # Queue for background scanning (covers brand-new extensions and
+                    # ones stuck from a previously failed/incomplete scan)
                     new_extensions.add(ext_id)
                 
                 # Create association if not exists
@@ -130,7 +103,7 @@ def import_roster(
             
         # Add background tasks for new extensions
         for eid in new_extensions:
-            background_tasks.add_task(background_scan_cws_extension, db, eid)
+            background_tasks.add_task(background_scan_cws_extension, eid)
             
         return {
             "message": f"Successfully parsed roster file.",
@@ -140,6 +113,75 @@ def import_roster(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"CSV import failed: {str(e)}")
+
+@router.post("", response_model=schemas.EmployeeSchema, status_code=201)
+def create_employee(payload: schemas.EmployeeCreate, db: Session = Depends(get_db)):
+    """
+    Creates a single employee record.
+    """
+    existing = db.query(models.Employee).filter(models.Employee.email == payload.email).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="An employee with this email already exists.")
+
+    employee = models.Employee(
+        name=payload.name,
+        email=payload.email,
+        department=payload.department
+    )
+    db.add(employee)
+    db.commit()
+    db.refresh(employee)
+    return employee
+
+@router.delete("", status_code=204)
+def delete_all_employees(db: Session = Depends(get_db)):
+    """
+    Deletes every employee and their extension associations.
+    Useful for clearing demo/imported data before re-importing a roster CSV.
+    """
+    db.query(models.EmployeeExtension).delete()
+    db.query(models.Employee).delete()
+    db.commit()
+    return None
+
+@router.patch("/{id}", response_model=schemas.EmployeeSchema)
+def update_employee(id: int, payload: schemas.EmployeeUpdate, db: Session = Depends(get_db)):
+    """
+    Updates editable fields for an employee: name, email, department.
+    """
+    employee = db.query(models.Employee).filter(models.Employee.id == id).first()
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+
+    if payload.email is not None and payload.email != employee.email:
+        existing = db.query(models.Employee).filter(models.Employee.email == payload.email).first()
+        if existing:
+            raise HTTPException(status_code=400, detail="An employee with this email already exists.")
+        employee.email = payload.email
+    if payload.name is not None:
+        employee.name = payload.name
+    if payload.department is not None:
+        employee.department = payload.department
+
+    db.commit()
+    db.refresh(employee)
+    return employee
+
+@router.delete("/{id}", status_code=204)
+def delete_employee(id: int, db: Session = Depends(get_db)):
+    """
+    Deletes a single employee and their extension associations.
+    """
+    employee = db.query(models.Employee).filter(models.Employee.id == id).first()
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found.")
+
+    db.query(models.EmployeeExtension).filter(
+        models.EmployeeExtension.employee_id == employee.id
+    ).delete()
+    db.delete(employee)
+    db.commit()
+    return None
 
 @router.get("", response_model=List[schemas.EmployeeDetailSchema])
 def list_employees(db: Session = Depends(get_db)):
