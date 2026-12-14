@@ -1,12 +1,24 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import List, Dict, Any, Optional
 
 from app.db import get_db
 from app import models, schemas
+from app.seed import seed_db
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
+
+@router.post("/seed")
+def seed_dashboard_data(db: Session = Depends(get_db)):
+    """
+    Seeds the database with mock extensions, findings, and employee data for demo purposes.
+    """
+    try:
+        seed_db()
+        return {"status": "success", "message": "Demo data seeded successfully."}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Seeding failed: {str(e)}")
 
 
 @router.get("/summary", response_model=schemas.DashboardSummary)
@@ -14,10 +26,8 @@ def get_dashboard_summary(db: Session = Depends(get_db)):
     """
     Computes summary counters, averages, and lists for the dashboard home.
     """
-    # Fetch current versions with eagerly loaded risk_scores
-    current_versions = db.query(models.ExtensionVersion).options(
-        joinedload(models.ExtensionVersion.risk_score)
-    ).filter(
+    # Fetch current versions
+    current_versions = db.query(models.ExtensionVersion).filter(
         models.ExtensionVersion.is_current == True
     ).all()
     

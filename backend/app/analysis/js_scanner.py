@@ -73,6 +73,43 @@ class JSScanner:
 
         # Run each rule
         for rule in self.rules:
+            # Co-occurrence rules (e.g. "chrome.cookies" + a network call anywhere in the
+            # same file) are expressed as two independent, cheap substring-style regexes
+            # rather than a single "A[\s\S]*?B|B[\s\S]*?A" pattern. That combined form is
+            # effectively unbounded backtracking on multi-megabyte minified bundles (a single
+            # non-matching file could take several seconds per rule), so we check both anchors
+            # separately, each a fast single linear-time pass over the file.
+            primary_pattern = rule.get("primary_pattern")
+            co_pattern = rule.get("co_occurs_with")
+            if primary_pattern and co_pattern:
+                try:
+                    primary_regex = re.compile(primary_pattern, re.IGNORECASE)
+                    co_regex = re.compile(co_pattern, re.IGNORECASE)
+                except Exception as e:
+                    print(f"Error compiling regex for rule {rule.get('rule_id')}: {e}")
+                    continue
+
+                match = primary_regex.search(content)
+                if match and co_regex.search(content):
+                    start_char = match.start()
+                    line_no = content[:start_char].count("\n") + 1
+                    snippet_start = max(0, start_char - 40)
+                    snippet_end = min(len(content), match.end() + 40)
+                    snippet = content[snippet_start:snippet_end].replace("\n", " ").strip()
+                    if len(snippet) > 120:
+                        snippet = snippet[:117] + "..."
+
+                    file_findings.append({
+                        "category": rule.get("category", "code"),
+                        "rule_id": rule.get("rule_id"),
+                        "severity": rule.get("severity", "Medium"),
+                        "file_path": relative_path,
+                        "line_number": line_no,
+                        "snippet": snippet,
+                        "description": rule.get("description", "")
+                    })
+                continue
+
             pattern_str = rule.get("pattern")
             if not pattern_str:
                 continue
@@ -89,6 +126,11 @@ class JSScanner:
             is_file_level = "[\\s\\S]*?" in pattern_str or "[\\s\\S]*" in pattern_str
 
             if is_file_level:
+                # Whole-content cross-line patterns can backtrack pathologically on large
+                # minified bundles. Skip them past a safe size rather than risk a multi-second
+                # (or worse) stall on a single file; line-scan rules are unaffected.
+                if len(content) > 1_000_000:
+                    continue
                 # Whole file scan
                 match = regex.search(content)
                 if match:

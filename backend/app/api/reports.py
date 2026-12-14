@@ -10,6 +10,14 @@ from app import models
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
+
+def _csv_safe(value):
+    """Neutralize spreadsheet formulas in extension-controlled text."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
 @router.get("/export")
 def export_csv_report(db: Session = Depends(get_db)):
     """
@@ -52,7 +60,7 @@ def export_csv_report(db: Session = Depends(get_db)):
             ext.first_seen.strftime("%Y-%m-%d %H:%M:%S") if ext.first_seen else "",
             ext.last_scanned.strftime("%Y-%m-%d %H:%M:%S") if ext.last_scanned else ""
         ]
-        writer.writerow(row)
+        writer.writerow([_csv_safe(cell) for cell in row])
         
     # Reset stream position to start
     output.seek(0)

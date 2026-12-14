@@ -28,16 +28,12 @@ app = FastAPI(
 )
 
 # Configure CORS Middleware
-allowed_origins_raw = settings.ALLOWED_ORIGINS
-if allowed_origins_raw == "*":
-    origins = ["*"]
-else:
-    origins = [o.strip() for o.strip() in allowed_origins_raw.split(",") if o.strip()]
-
+# The dashboard is served from an allowed origin; arbitrary sites must not be
+# able to read the inventory or delete rows. Override with ALLOWED_ORIGINS.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )

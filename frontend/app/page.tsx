@@ -6,8 +6,8 @@ import {
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend,
   BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from "recharts";
-import { Shield, Users, AlertTriangle, CheckCircle2, Database, ArrowRight, TrendingUp, Activity } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Shield, AlertTriangle, CheckCircle2, Database, ArrowRight, TrendingUp, Activity } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { API_BASE } from "@/lib/config";
@@ -26,8 +26,6 @@ interface Extension {
   store_url: string;
 }
 
-import { getDashboardSummary, getPermissionHeatmap, saveExtension, ExtensionDetail } from "@/lib/db";
-
 interface SummaryData {
   total_extensions: number;
   safe_count: number;
@@ -37,7 +35,7 @@ interface SummaryData {
   critical_count: number;
   avg_risk_score: number;
   most_requested_risky_permission: string | null;
-  top_risky_extensions: ExtensionDetail[];
+  top_risky_extensions: Extension[];
 }
 
 interface HeatmapItem {
@@ -52,6 +50,7 @@ export default function Dashboard() {
   const [heatmap, setHeatmap] = useState<HeatmapItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [seeding, setSeeding] = useState(false);
 
   // Import prompt states
   const [showImportPrompt, setShowImportPrompt] = useState(false);
@@ -64,15 +63,19 @@ export default function Dashboard() {
   const fetchDashboardData = async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
-      const [sumData, heatData] = await Promise.all([
-        getDashboardSummary(),
-        getPermissionHeatmap(),
-      ]);
+      const resSum = await fetch(`${API_BASE}/dashboard/summary`);
+      if (!resSum.ok) throw new Error("Failed to fetch dashboard summary.");
+      const sumData = await resSum.json();
       setSummary(sumData);
-      setHeatmap(heatData.slice(0, 8));
+
+      const resHeat = await fetch(`${API_BASE}/dashboard/heatmap`);
+      if (resHeat.ok) {
+        const heatData = await resHeat.json();
+        setHeatmap(heatData.slice(0, 8));
+      }
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load dashboard data from local browser storage.");
+      setError(err instanceof Error ? err.message : "Could not connect to the backend API. Please ensure the service is running.");
     } finally {
       setLoading(false);
     }
@@ -83,7 +86,6 @@ export default function Dashboard() {
       fetchDashboardData(false); 
     }, 0);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const startImportFlow = () => {
@@ -152,15 +154,11 @@ export default function Dashboard() {
       setImportProgress(i + 1);
       setImportingExtName(selected[i].name);
       try {
-        const res = await fetch(`${API_BASE}/extensions/scan`, {
+        await fetch(`${API_BASE}/extensions/scan`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ source: "cws_id", value: selected[i].id }),
         });
-        if (res.ok) {
-          const extData = await res.json();
-          await saveExtension(extData);
-        }
       } catch (err) {
         console.error("Failed to import extension:", selected[i].name, err);
       }
@@ -177,6 +175,18 @@ export default function Dashboard() {
     }, 1500);
   };
 
+  const handleSeed = async () => {
+    try {
+      setSeeding(true);
+      const res = await fetch(`${API_BASE}/dashboard/seed`, { method: "POST" });
+      if (!res.ok) throw new Error("Failed to seed data");
+      await fetchDashboardData(true);
+    } catch (err) {
+      alert("Error seeding data: " + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setSeeding(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -208,12 +218,16 @@ export default function Dashboard() {
         </div>
         <h2 className="text-xl font-semibold text-slate-800 mb-2">Welcome to ExtensionAudit</h2>
         <p className="text-sm text-slate-500 max-w-md mx-auto mb-7 leading-relaxed">
-          No extensions have been audited yet. Scan extensions by Chrome Web Store ID, file package, or auto-fetch active extensions to begin security posture monitoring.
+          Initialize with a demonstration dataset to see risk scores, extension profiles, and employee audit profiles.
         </p>
         <div className="flex justify-center gap-3">
+          <Button onClick={handleSeed} disabled={seeding} className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm">
+            <Database className="w-4 h-4 mr-2" />
+            {seeding ? "Importing..." : "Load demo data"}
+          </Button>
           <Link href="/extensions">
-            <Button className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm">
-              Scan your first extension
+            <Button variant="outline" className="text-sm border-slate-200 text-slate-600 hover:bg-slate-50">
+              Browse extensions
               <ArrowRight className="w-4 h-4 ml-2" />
             </Button>
           </Link>
@@ -287,7 +301,7 @@ export default function Dashboard() {
             {pieData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie data={pieData} cx="50%" cy="50%" innerRadius={58} outerRadius={78} paddingAngle={3} dataKey="value">
+                  <Pie data={pieData} cx="50%" cy="50%" innerRadius={58} outerRadius={78} paddingAngle={3} dataKey="value" isAnimationActive={false}>
                     {pieData.map((entry, i) => <Cell key={i} fill={entry.color} />)}
                   </Pie>
                   <Tooltip contentStyle={{ background: "#fff", border: "1px solid #eef0f3", borderRadius: 8, fontSize: 12, boxShadow: "0 4px 12px rgba(0,0,0,0.06)" }} />
@@ -308,7 +322,7 @@ export default function Dashboard() {
                   <XAxis dataKey="permission_name" stroke="#94a3b8" tick={{ fontSize: 9 }} />
                   <YAxis stroke="#94a3b8" tick={{ fontSize: 10 }} />
                   <Tooltip contentStyle={{ background: "#fff", border: "1px solid #eef0f3", borderRadius: 8, fontSize: 12, boxShadow: "0 4px 12px rgba(0,0,0,0.06)" }} />
-                  <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                  <Bar dataKey="count" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                     {heatmap.map((entry, i) => {
                       const color = entry.risk_weight >= 50 ? "#f43f5e" : entry.risk_weight >= 30 ? "#f97316" : entry.risk_weight >= 15 ? "#eab308" : "#4f46e5";
                       return <Cell key={i} fill={color} />;
@@ -324,7 +338,7 @@ export default function Dashboard() {
       {/* Priority table */}
       <Card className="border-0 shadow-sm bg-white">
         <div className="flex items-center justify-between px-5 py-4 border-b" style={{ borderColor: "#eef0f3" }}>
-          <p className="text-sm font-medium text-slate-700">Priority removals</p>
+          <p className="text-sm font-medium text-slate-700">Highest risk extensions</p>
           <Link href="/extensions">
             <Button variant="ghost" size="sm" className="text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 gap-1.5 text-sm">
               View all <ArrowRight className="w-3.5 h-3.5" />
@@ -346,7 +360,11 @@ export default function Dashboard() {
                 <TableCell className="py-3.5 px-5">
                   <div className="flex items-center gap-3">
                     {ext.logo_url ? (
-                      <img src={ext.logo_url} alt={ext.name} className="w-8 h-8 rounded-lg object-contain border border-slate-100 p-0.5 shrink-0" />
+                      <>
+                        {/* Store logos are arbitrary remote URLs; next/image domain config would not cover them. */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={ext.logo_url} alt={ext.name} className="w-8 h-8 rounded-lg object-contain border border-slate-100 p-0.5 shrink-0" />
+                      </>
                     ) : (
                       <div className="w-8 h-8 rounded-lg bg-indigo-50 flex items-center justify-center text-[10px] font-semibold text-indigo-700 shrink-0">
                         {ext.name.slice(0, 2).toUpperCase()}
@@ -362,7 +380,7 @@ export default function Dashboard() {
                 <TableCell className="py-3.5 px-5 text-sm text-slate-500 text-right">{ext.current_version}</TableCell>
               </TableRow>
             ))}
-            {(summary?.top_risky_extensions || []).length === 0 && (
+            {summary.top_risky_extensions.length === 0 && (
               <TableRow>
                 <TableCell colSpan={4} className="py-8 text-center text-sm text-slate-400">No high-risk extensions found.</TableCell>
               </TableRow>
@@ -390,21 +408,21 @@ export default function Dashboard() {
           {importState === "results" && (
             <div className="space-y-4 mt-2">
               <div className="flex items-center justify-between text-xs text-slate-500 font-medium pb-2 border-b">
-                <span>Discovered Extensions ({(discoveredExtensions || []).length})</span>
+                <span>Discovered Extensions ({discoveredExtensions.length})</span>
                 <button 
                   onClick={() => {
-                    const allChecked = (discoveredExtensions || []).every(e => e.isChecked);
-                    setDiscoveredExtensions(prev => (prev || []).map(e => ({ ...e, isChecked: !allChecked })));
+                    const allChecked = discoveredExtensions.every(e => e.isChecked);
+                    setDiscoveredExtensions(prev => prev.map(e => ({ ...e, isChecked: !allChecked })));
                   }}
                   className="text-indigo-600 hover:text-indigo-700 transition-colors"
                 >
-                  {(discoveredExtensions || []).every(e => e.isChecked) ? "Deselect All" : "Select All"}
+                  {discoveredExtensions.every(e => e.isChecked) ? "Deselect All" : "Select All"}
                 </button>
               </div>
 
               {/* Scroll-limited list container */}
               <div className="max-h-60 overflow-y-auto pr-1 space-y-2">
-                {(discoveredExtensions || []).map((ext) => (
+                {discoveredExtensions.map((ext) => (
                   <label key={ext.id} className="flex items-start gap-3 p-2.5 rounded-lg border border-slate-100 hover:bg-slate-50 transition-colors cursor-pointer">
                     <input 
                       type="checkbox" 
@@ -426,10 +444,10 @@ export default function Dashboard() {
                 </Button>
                 <Button 
                   onClick={handleImportChecked} 
-                  disabled={!(discoveredExtensions || []).some(e => e.isChecked)}
+                  disabled={!discoveredExtensions.some(e => e.isChecked)}
                   className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium disabled:opacity-50"
                 >
-                  Import Selected ({(discoveredExtensions || []).filter(e => e.isChecked).length})
+                  Import Selected ({discoveredExtensions.filter(e => e.isChecked).length})
                 </Button>
               </div>
             </div>

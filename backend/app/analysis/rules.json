@@ -38,14 +38,16 @@
     "rule_id": "cookie_exfiltration_pattern",
     "category": "privacy",
     "severity": "High",
-    "pattern": "chrome\\.cookies[\\s\\S]*?(fetch\\b|XMLHttpRequest\\b|open\\(|send\\()|(fetch\\b|XMLHttpRequest\\b|open\\(|send\\()[\\s\\S]*?chrome\\.cookies",
+    "primary_pattern": "chrome\\.cookies",
+    "co_occurs_with": "fetch\\b|XMLHttpRequest\\b|open\\(|send\\(",
     "description": "Accessing Chrome cookie API while containing web request methods in the same file could indicate exfiltration of cookies/tokens."
   },
   {
     "rule_id": "history_exfiltration_pattern",
     "category": "privacy",
     "severity": "High",
-    "pattern": "chrome\\.history[\\s\\S]*?(fetch\\b|XMLHttpRequest\\b|open\\(|send\\()|(fetch\\b|XMLHttpRequest\\b|open\\(|send\\()[\\s\\S]*?chrome\\.history",
+    "primary_pattern": "chrome\\.history",
+    "co_occurs_with": "fetch\\b|XMLHttpRequest\\b|open\\(|send\\(",
     "description": "Accessing browser history APIs while containing web request methods in the same file suggests browser history exfiltration."
   },
   {

@@ -27,36 +27,25 @@ def parse_install_count(installs_str: str) -> int:
     except ValueError:
         return 0
 
-def calculate_maintenance_score(last_update_str: Optional[str]) -> float:
+def calculate_maintenance_score(last_update_str: Optional[str], now: Optional[datetime] = None) -> float:
     """
-    Computes maintenance risk score based on last update date.
-    Updated recently (last 6 months) = 0 risk.
-    Updated 6-12 months ago = 20 risk.
-    Updated 1-2 years ago = 50 risk.
-    Updated >2 years ago = 100 risk.
-    If unavailable = 30 risk.
+    Computes maintenance risk score based on the last store update year.
+    Current year = 0 risk; 1 year old = 30; 2 years old = 60; older = 100.
+    Unknown or unparseable update date = 30.
     """
     if not last_update_str:
-        return 30.0 # Default medium-low risk for unknown update cycle
-    
-    current_year = 2026 # From system state
-    current_month = 7
+        return 30.0  # Default medium-low risk for unknown update cycle
+
+    now = now or datetime.utcnow()
 
     # Try to extract year from string
     match = re.search(r'\b(20\d{2})\b', last_update_str)
     if not match:
         return 30.0
 
-    update_year = int(match.group(1))
-    
-    # Very basic approximation
-    years_diff = current_year - update_year
-    
-    if years_diff < 0:
-        return 0.0
-    elif years_diff == 0:
-        # Check month if possible (e.g. "June 2026")
-        # For simplicity, if current year, it's 0 risk
+    years_diff = now.year - int(match.group(1))
+
+    if years_diff <= 0:
         return 0.0
     elif years_diff == 1:
         return 30.0

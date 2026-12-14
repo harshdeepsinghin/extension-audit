@@ -524,6 +524,14 @@ input:checked + .slider:before {
   font-weight: 500;
 }
 
+.details-note {
+  font-size: 10px;
+  color: var(--slate-text-muted);
+  border-top: 1px solid var(--border-color);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
 .details-actions {
   display: flex;
   justify-content: flex-end;

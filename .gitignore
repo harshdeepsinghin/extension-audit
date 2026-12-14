@@ -53,3 +53,9 @@ yarn-error.log*
 brain/
 scratch/
 misc/
+# Deployment artifacts that must not be published
+frontend/.vercel/
+*.tsbuildinfo
+
+# Playwright MCP scratch
+.playwright-mcp/

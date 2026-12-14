@@ -17,6 +17,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { API_BASE } from "@/lib/config";
+import { isPendingExtensionName } from "@/lib/utils";
 
 // ─── Permission knowledge base ─────────────────────────────────────────────
 const PERMISSION_INFO: Record<string, {
@@ -167,7 +168,22 @@ const riskWeightLabel = (w: number) => {
   return { label: "Low risk", color: "text-emerald-600" };
 };
 
-// ─── Type helpers & Badge utilities ──────────────────────────────────────────
+// ─── Type helpers ──────────────────────────────────────────────────────────
+interface Permission { id: number; permission_name: string; type: string; risk_weight: number; }
+interface Finding { id: number; category: string; rule_id: string; severity: string; file_path: string; line_number: number; snippet: string; description: string; }
+interface VersionSchema { id: number; version: string; scanned_at: string; is_current: boolean; permission_diff?: string; }
+interface ExtensionDetail {
+  id: number; extension_id: string; name: string; developer: string;
+  current_version: string; first_seen: string; last_scanned: string; store_url: string | null;
+  logo_url?: string | null;
+  reputation?: { store_rating: number; install_count: string; last_store_update: string | null; developer_verified: boolean; privacy_policy_url: string | null; fetched_at: string; };
+  current_version_detail?: {
+    id: number; version: string; scanned_at: string; manifest_json: string;
+    permissions: Permission[]; findings: Finding[];
+    risk_score?: { permission_score: number; code_score: number; privacy_score: number; reputation_score: number; maintenance_score: number; total_score: number; classification: string; recommendation: string; computed_at: string; };
+  };
+  versions: VersionSchema[];
+}
 
 const severityStyle = (sev: string) => {
   const m: Record<string, string> = {
@@ -264,12 +280,8 @@ function PermissionRow({ p }: { p: Permission }) {
   );
 }
 
-import {
-  getExtensionById, saveExtension, deleteExtension as removeExtensionFromDB, ExtensionDetail, Permission, Finding
-} from "@/lib/db";
-
 // ─── Main component ────────────────────────────────────────────────────────
-export default function ExtensionDetailPage() {
+export default function ExtensionDetail() {
   const { id } = useParams();
   const router = useRouter();
   const [ext, setExt] = useState<ExtensionDetail | null>(null);
@@ -282,12 +294,9 @@ export default function ExtensionDetailPage() {
   const fetchDetail = async (showLoading = false) => {
     try {
       if (showLoading) setLoading(true);
-      const targetId = Number(id);
-      if (isNaN(targetId)) throw new Error("Invalid extension ID.");
-
-      const data = await getExtensionById(targetId);
-      if (!data) throw new Error("Extension profile not found in local storage.");
-      setExt(data);
+      const res = await fetch(`${API_BASE}/extensions/${id}`);
+      if (!res.ok) throw new Error("Extension not found.");
+      setExt(await res.json());
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Extension not found.");
@@ -304,11 +313,23 @@ export default function ExtensionDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  const pendingScan = !!ext && isPendingExtensionName(ext.name);
+
+  // A scan queued from the list returns a placeholder row. Poll it so this page
+  // fills in when the background analysis finishes, instead of going stale.
+  useEffect(() => {
+    if (!pendingScan) return;
+    const timer = setInterval(() => fetchDetail(false), 2000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingScan, id]);
+
   const handleDelete = async () => {
     if (!ext) return;
     setDeleting(true);
     try {
-      await removeExtensionFromDB(ext.id);
+      const res = await fetch(`${API_BASE}/extensions/${ext.id}`, { method: "DELETE" });
+      if (!res.ok && res.status !== 204) throw new Error("Delete failed");
       router.push("/extensions");
     } catch (err) {
       alert("Failed to delete: " + (err instanceof Error ? err.message : String(err)));
@@ -320,15 +341,8 @@ export default function ExtensionDetailPage() {
     if (!ext) return;
     try {
       setRescanning(true);
-      const res = await fetch(`${API_BASE}/extensions/scan`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: "cws_id", value: ext.extension_id }),
-      });
+      const res = await fetch(`${API_BASE}/extensions/${ext.id}/rescan`, { method: "POST" });
       if (!res.ok) { const d = await res.json(); throw new Error(d.detail || "Rescan failed"); }
-      const freshData = await res.json();
-      freshData.id = ext.id; // Preserve local ID
-      await saveExtension(freshData);
       await fetchDetail(true);
     } catch (err) {
       alert("Rescan failed: " + (err instanceof Error ? err.message : String(err)));
@@ -349,6 +363,20 @@ export default function ExtensionDetailPage() {
       <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto mb-4" />
       <p className="text-sm font-medium text-slate-800 mb-4">{error || "Extension not found."}</p>
       <Link href="/extensions"><Button variant="outline" size="sm" className="border-slate-200 text-slate-600">Back to extensions</Button></Link>
+    </Card>
+  );
+
+  if (pendingScan) return (
+    <Card className="max-w-lg mx-auto mt-12 border-0 shadow-sm bg-white p-8 text-center">
+      <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin mx-auto mb-4" />
+      <p className="text-sm font-semibold text-slate-800">Scan in progress</p>
+      <p className="text-sm text-slate-500 mt-2">
+        Fetching the package and analyzing <span className="font-mono text-xs">{ext.extension_id}</span>.
+        This page updates automatically when the scan finishes.
+      </p>
+      <Link href="/extensions" className="inline-block mt-5">
+        <Button variant="outline" size="sm" className="border-slate-200 text-slate-600">Back to extensions</Button>
+      </Link>
     </Card>
   );
 
@@ -446,79 +474,86 @@ export default function ExtensionDetailPage() {
   const highRiskCount = permissions.filter(p => p.risk_weight >= 30).length;
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Top bar */}
-      <div className="flex items-center justify-between">
-        <Link href="/extensions" className="inline-flex items-center text-xs font-medium text-slate-500 hover:text-slate-800 transition-colors gap-1.5">
-          <ArrowLeft className="w-3.5 h-3.5" /> Back to extensions
-        </Link>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={handleExportMarkdown} className="border-slate-200 text-slate-600 hover:bg-slate-50 gap-1.5 text-xs font-medium">
-            <Download className="w-3.5 h-3.5" /> Export Markdown
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleRescan} disabled={rescanning} className="border-slate-200 text-slate-600 hover:bg-slate-50 gap-1.5 text-xs font-medium">
-            <RefreshCw className={`w-3.5 h-3.5 ${rescanning ? "animate-spin" : ""}`} />
-            {rescanning ? "Rescanning..." : "Re-audit"}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => setShowDeleteConfirm(true)} className="border-rose-200 text-rose-600 hover:bg-rose-50 gap-1.5 text-xs font-medium">
-            <Trash2 className="w-3.5 h-3.5" /> Delete
-          </Button>
-        </div>
-      </div>
+    <div className="space-y-5 max-w-7xl mx-auto">
+      {/* Back */}
+      <Link href="/extensions" className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-slate-700 transition-colors">
+        <ArrowLeft className="w-3.5 h-3.5" /> Back to extensions
+      </Link>
 
-      {/* Hero header card */}
-      <Card className="border-0 shadow-sm bg-white p-6">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-          {/* Ext info */}
-          <div className="flex items-start gap-4">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-50 to-slate-100 border border-slate-100 flex items-center justify-center flex-shrink-0 text-indigo-600 font-bold text-lg shadow-sm">
-              {ext.logo_url ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={ext.logo_url} alt={ext.name} className="w-8 h-8 object-contain rounded-lg" />
-              ) : (
-                ext.name.charAt(0).toUpperCase()
-              )}
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-xl font-bold text-slate-900">{ext.name}</h1>
-                {score && (
-                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-medium ${severityStyle(score.classification)}`}>
-                    {score.classification}
-                  </span>
+      {/* Header card */}
+      <Card className="border-0 shadow-sm bg-white p-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            {ext.logo_url ? (
+              <>
+                {/* Store logos are arbitrary remote URLs; next/image domain config would not cover them. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={ext.logo_url} alt={ext.name} className="w-12 h-12 rounded-xl object-contain shrink-0 border border-slate-100 p-0.5" />
+              </>
+            ) : (
+              <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-100 to-violet-100 flex items-center justify-center text-sm font-semibold text-indigo-700 shrink-0">
+                {ext.name.slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-base font-semibold text-slate-900">{ext.name}</h1>
+                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-xs text-slate-500 font-medium">v{ext.current_version}</span>
+                {reputation?.developer_verified && (
+                  <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-600 text-xs font-medium ring-1 ring-blue-100">Verified publisher</span>
                 )}
               </div>
-              <p className="text-xs text-slate-400 flex items-center gap-3">
-                <span className="flex items-center gap-1"><User className="w-3 h-3 text-slate-300" /> {ext.developer}</span>
-                <span className="font-mono text-slate-300">•</span>
-                <span className="font-mono">{ext.extension_id}</span>
-                {ext.store_url && (
-                  <>
-                    <span className="font-mono text-slate-300">•</span>
-                    <a href={ext.store_url} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline flex items-center gap-0.5 font-medium">
-                      Web Store <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </>
-                )}
+              <p className="text-sm text-slate-400 mt-0.5 flex items-center gap-3 flex-wrap">
+                <span className="flex items-center gap-1"><User className="w-3.5 h-3.5" />{ext.developer}</span>
+                <span className="text-slate-300">·</span>
+                <span className="font-mono text-xs">{ext.extension_id}</span>
               </p>
             </div>
           </div>
-
-          {/* Verdict highlight */}
-          {score && (
-            <div className={`p-4 rounded-xl border flex items-center gap-3 ${verdictStyle(score.recommendation)}`}>
-              {score.recommendation === "Allow" ? <CheckCircle2 className="w-6 h-6 text-emerald-600 flex-shrink-0" /> :
-               score.recommendation === "Monitor" ? <ShieldCheck className="w-6 h-6 text-amber-600 flex-shrink-0" /> :
-               score.recommendation === "Restrict / Ask User" ? <AlertCircle className="w-6 h-6 text-orange-600 flex-shrink-0" /> :
-               <ShieldAlert className="w-6 h-6 text-rose-600 flex-shrink-0" />}
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider opacity-75">Recommendation</p>
-                <p className="text-sm font-bold mt-0.5">{score.recommendation}</p>
-              </div>
-            </div>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {ext.store_url && (
+              <a href={ext.store_url} target="_blank" rel="noopener noreferrer">
+                <Button variant="outline" size="sm" className="border-slate-200 text-slate-600 hover:bg-slate-50 text-sm gap-1.5">
+                  Chrome Web Store <ExternalLink className="w-3.5 h-3.5" />
+                </Button>
+              </a>
+            )}
+            <Button onClick={handleCopyReport} size="sm" variant="outline" className="border-slate-200 text-slate-600 hover:bg-slate-50 text-sm gap-1.5">
+              <Copy className="w-3.5 h-3.5" /> Copy Report
+            </Button>
+            <Button onClick={handleExportMarkdown} size="sm" variant="outline" className="border-slate-200 text-slate-600 hover:bg-slate-50 text-sm gap-1.5">
+              <Download className="w-3.5 h-3.5" /> Export MD
+            </Button>
+            {!ext.extension_id.startsWith("local_") && (
+              <Button onClick={handleRescan} disabled={rescanning} size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white text-sm gap-1.5">
+                <RefreshCw className={`w-3.5 h-3.5 ${rescanning ? "animate-spin" : ""}`} />
+                {rescanning ? "Rescanning..." : "Re-audit"}
+              </Button>
+            )}
+            <Button onClick={() => setShowDeleteConfirm(true)} size="sm" variant="ghost"
+              className="text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-100 gap-1.5 text-sm">
+              <Trash2 className="w-3.5 h-3.5" /> Delete
+            </Button>
+          </div>
         </div>
       </Card>
+
+      {/* Verdict banner */}
+      {score && (
+        <div className={`rounded-xl border px-5 py-4 flex items-start gap-3.5 ${verdictStyle(score.recommendation)}`}>
+          {["Safe", "Low"].includes(score.classification)
+            ? <ShieldCheck className="w-5 h-5 mt-0.5 flex-shrink-0" />
+            : <AlertCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />
+          }
+          <div>
+            <p className="text-sm font-semibold">Security verdict: {score.recommendation}</p>
+            <p className="text-xs mt-0.5 opacity-80">
+              Classification: <strong>{score.classification}</strong> — Total risk score: <strong>{score.total_score}/100</strong>
+              {highRiskCount > 0 && <span className="ml-2">— {highRiskCount} high-risk permission{highRiskCount > 1 ? "s" : ""} detected</span>}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <Tabs defaultValue="overview">
@@ -527,7 +562,7 @@ export default function ExtensionDetailPage() {
             { value: "overview", label: "Overview" },
             { value: "permissions", label: `Permissions (${permissions.length})` },
             { value: "findings", label: `Code findings (${findings.length})` },
-            { value: "history", label: `Version history (${(ext?.versions || []).length})` },
+            { value: "history", label: `Version history (${ext.versions.length})` },
           ].map(tab => (
             <TabsTrigger key={tab.value} value={tab.value}
               className="px-4 py-2 text-sm rounded-lg data-[state=active]:bg-indigo-50 data-[state=active]:text-indigo-700 data-[state=active]:shadow-none text-slate-500 hover:text-slate-700">
@@ -550,61 +585,70 @@ export default function ExtensionDetailPage() {
                     <Tooltip contentStyle={{ background: "#fff", border: "1px solid #eef0f3", borderRadius: 8, fontSize: 12, boxShadow: "0 4px 12px rgba(0,0,0,0.06)" }}
                       // eslint-disable-next-line @typescript-eslint/no-explicit-any
                       formatter={(v: any) => [`${v}/100`, "Score"]} />
-                    <Bar dataKey="value" radius={[0, 4, 4, 0]}>
+                    <Bar dataKey="value" radius={[0, 4, 4, 0]} isAnimationActive={false}>
                       {scoreChartData.map((e, i) => <Cell key={i} fill={e.color} />)}
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>
-              ) : <div className="flex items-center justify-center h-full text-sm text-slate-400">No score breakdown</div>}
+              ) : <div className="flex items-center justify-center h-full text-sm text-slate-400">No score data available</div>}
             </div>
           </Card>
 
-          <Card className="border-0 shadow-sm bg-white p-5 space-y-4">
-            <p className="text-sm font-medium text-slate-700">Audit metadata &amp; reputation</p>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-100">
-                <p className="text-slate-400 font-medium">Store rating</p>
-                <p className="text-base font-semibold text-slate-800 mt-1">
-                  {ext.reputation ? `${ext.reputation.store_rating} ★` : "Unlisted / Local"}
-                </p>
+          <Card className="border-0 shadow-sm bg-white p-5">
+            <p className="text-sm font-medium text-slate-700 mb-1">Publisher reputation</p>
+            <p className="text-xs text-slate-400 mb-4">Data pulled from the Chrome Web Store listing</p>
+            {reputation ? (
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  { label: "Store rating", value: reputation.store_rating ? `${reputation.store_rating} ★` : "N/A", tip: "Average user rating out of 5 on the Chrome Web Store" },
+                  { label: "Install count", value: reputation.install_count || "N/A", tip: "Approximate number of active installs" },
+                  { label: "Last updated", value: reputation.last_store_update || "N/A", tip: "When the developer last published an update — long gaps can mean abandonment" },
+                  { label: "Privacy policy", value: reputation.privacy_policy_url ? "Provided" : "Not listed", tip: "Whether the developer has disclosed a privacy policy" },
+                ].map(({ label, value, tip }) => (
+                  <div key={label} className="rounded-lg p-3 space-y-1" style={{ backgroundColor: "#f8f9fb" }}>
+                    <p className="text-[11px] font-medium text-slate-400">{label}</p>
+                    <p className="text-sm font-semibold text-slate-800 truncate">{value}</p>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">{tip}</p>
+                  </div>
+                ))}
               </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-100">
-                <p className="text-slate-400 font-medium">Active installs</p>
-                <p className="text-base font-semibold text-slate-800 mt-1">
-                  {ext.reputation ? ext.reputation.install_count : "Local"}
-                </p>
+            ) : (
+              <div className="flex flex-col items-center justify-center h-36 gap-2">
+                <Info className="w-6 h-6 text-slate-300" />
+                <p className="text-sm text-slate-400">Store data unavailable for this extension</p>
+                <p className="text-xs text-slate-400">This may be a locally uploaded or delisted extension</p>
               </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-100">
-                <p className="text-slate-400 font-medium">Publisher status</p>
-                <p className="text-sm font-semibold text-slate-800 mt-1">
-                  {ext.reputation?.developer_verified ? "Verified Publisher" : "Unverified"}
-                </p>
-              </div>
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-100">
-                <p className="text-slate-400 font-medium">High risk permissions</p>
-                <p className="text-base font-semibold text-slate-800 mt-1">{highRiskCount}</p>
-              </div>
-            </div>
+            )}
           </Card>
         </TabsContent>
 
         {/* Permissions tab */}
         <TabsContent value="permissions" className="mt-4">
+          <div className="mb-3 flex items-start gap-2.5 p-4 rounded-xl border" style={{ backgroundColor: "#f8f9fc", borderColor: "#eef0f3" }}>
+            <Info className="w-4 h-4 text-indigo-400 mt-0.5 flex-shrink-0" />
+            <div>
+              <p className="text-sm font-medium text-slate-700">Click any permission to see what it does</p>
+              <p className="text-sm text-slate-500 mt-0.5">
+                Permissions are listed highest risk first. Risk weight (0–100) reflects how much data the permission can expose.
+                <strong className="text-slate-600"> Higher weight = more dangerous.</strong>
+              </p>
+            </div>
+          </div>
           <Card className="border-0 shadow-sm bg-white overflow-hidden">
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent border-b" style={{ borderColor: "#eef0f3" }}>
-                  <TableHead className="py-3 px-5 text-xs font-medium text-slate-400">Permission</TableHead>
+                  <TableHead className="py-3 px-5 text-xs font-medium text-slate-400">Permission name</TableHead>
                   <TableHead className="py-3 px-5 text-xs font-medium text-slate-400 text-center">Type</TableHead>
                   <TableHead className="py-3 px-5 text-xs font-medium text-slate-400 text-center">Risk weight</TableHead>
                   <TableHead className="py-3 px-3 w-8" />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {permissions.map((p) => <PermissionRow key={p.id || p.permission_name} p={p} />)}
+                {sortedPermissions.map(p => <PermissionRow key={p.id} p={p} />)}
                 {permissions.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={4} className="py-10 text-center text-sm text-slate-400">No special permissions requested.</TableCell>
+                    <TableCell colSpan={4} className="py-10 text-center text-sm text-slate-400">No permissions found for this version</TableCell>
                   </TableRow>
                 )}
               </TableBody>
@@ -615,41 +659,66 @@ export default function ExtensionDetailPage() {
         {/* Findings tab */}
         <TabsContent value="findings" className="mt-4">
           {findings.length > 0 ? (
-            <div className="space-y-3">
-              {findings.map((f) => (
-                <Card key={f.id || f.rule_id} className="border-0 shadow-sm bg-white p-5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className={`px-2 py-0.5 rounded text-xs font-semibold ${severityStyle(f.severity)}`}>{f.severity}</span>
-                      <span className="font-mono text-xs text-slate-500 font-medium">{f.rule_id}</span>
+            <>
+              <div className="mb-3 flex items-start gap-2.5 p-4 rounded-xl border" style={{ backgroundColor: "#f8f9fc", borderColor: "#eef0f3" }}>
+                <Info className="w-4 h-4 text-indigo-400 mt-0.5 flex-shrink-0" />
+                <div>
+                  <p className="text-sm font-medium text-slate-700">Static code analysis results</p>
+                  <p className="text-sm text-slate-500 mt-0.5">
+                    These findings come from scanning the extension&apos;s JavaScript source files for suspicious patterns — dynamic code execution, data exfiltration, tracking scripts, and known attack signatures.
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-3">
+                {findings.map(f => (
+                  <Card key={f.id} className="border-0 shadow-sm bg-white p-5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium ${severityStyle(f.severity)}`}>{f.severity}</span>
+                        <span className="font-mono text-sm text-slate-700 font-medium">{f.rule_id}</span>
+                      </div>
+                      <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-500">{f.category}</span>
                     </div>
-                    <span className="text-xs text-slate-400 font-mono">{f.file_path}{f.line_number ? `:${f.line_number}` : ""}</span>
-                  </div>
-                  <p className="text-sm font-medium text-slate-800">{f.description}</p>
-                  {f.snippet && (
-                    <div className="p-3 rounded-lg bg-slate-900 font-mono text-xs text-slate-200 overflow-x-auto">
-                      <code>{f.snippet}</code>
-                    </div>
-                  )}
-                </Card>
-              ))}
-            </div>
+                    <p className="text-sm text-slate-700 font-medium leading-relaxed">{f.description}</p>
+                    <p className="text-xs text-slate-400 font-mono">{f.file_path}{f.line_number ? ` · line ${f.line_number}` : ""}</p>
+                    {f.snippet && (
+                      <div>
+                        <p className="text-[11px] text-slate-400 mb-1.5">Offending code snippet</p>
+                        <pre className="bg-slate-950 rounded-xl p-4 text-xs font-mono text-emerald-400 leading-relaxed overflow-x-auto">
+                          {f.snippet}
+                        </pre>
+                      </div>
+                    )}
+                  </Card>
+                ))}
+              </div>
+            </>
           ) : (
-            <Card className="border-0 shadow-sm bg-white p-10 text-center text-sm text-slate-400">
-              No code vulnerabilities or suspicious patterns detected in static analysis.
+            <Card className="border-0 shadow-sm bg-white py-14 text-center">
+              <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto mb-3" />
+              <p className="text-sm font-semibold text-slate-700">No code issues detected</p>
+              <p className="text-sm text-slate-400 mt-1.5 max-w-xs mx-auto leading-relaxed">
+                The static analyzer found no suspicious code patterns, data exfiltration hooks, or known malicious signatures in this extension&apos;s JavaScript files.
+              </p>
             </Card>
           )}
         </TabsContent>
 
         {/* History tab */}
         <TabsContent value="history" className="mt-4">
+          <div className="mb-3 flex items-start gap-2.5 p-4 rounded-xl border" style={{ backgroundColor: "#f8f9fc", borderColor: "#eef0f3" }}>
+            <Info className="w-4 h-4 text-indigo-400 mt-0.5 flex-shrink-0" />
+            <div>
+              <p className="text-sm font-medium text-slate-700">Version audit trail</p>
+              <p className="text-sm text-slate-500 mt-0.5">
+                Each time an extension is scanned or re-audited, a version snapshot is saved. If the extension requested new permissions in an update, that&apos;s flagged as <strong className="text-rose-600">permission creep</strong> — a major warning sign.
+              </p>
+            </div>
+          </div>
           <Card className="border-0 shadow-sm bg-white p-6">
             <div className="relative border-l-2 border-slate-100 ml-2 space-y-7 py-1">
-              {(ext?.versions || []).map(ver => {
-                let diff: { added?: string[]; removed?: string[] } | null = null;
-                if (ver.permission_diff) {
-                  try { diff = JSON.parse(ver.permission_diff); } catch {}
-                }
+              {ext.versions.map(ver => {
+                const diff = ver.permission_diff ? JSON.parse(ver.permission_diff) : null;
                 return (
                   <div key={ver.id} className="relative pl-7">
                     <div className={`absolute left-[-7px] top-1 w-3.5 h-3.5 rounded-full border-2 ${ver.is_current ? "bg-indigo-600 border-white shadow-md shadow-indigo-200" : "bg-white border-slate-300"}`} />
@@ -665,8 +734,8 @@ export default function ExtensionDetailPage() {
                             <ShieldAlert className="w-3.5 h-3.5" /> Permission creep detected
                           </p>
                           <p className="text-xs text-rose-600 mb-2">This version requested new permissions that were not present before. This is a high-severity signal regardless of what the new permissions are.</p>
-                          {Array.isArray(diff.added) && diff.added.length > 0 && <p className="text-xs text-rose-700">Added: {diff.added.map((p: string) => <code key={p} className="font-mono bg-white px-1.5 py-0.5 rounded mr-1">{p}</code>)}</p>}
-                          {Array.isArray(diff.removed) && diff.removed.length > 0 && <p className="text-xs text-rose-700 mt-1">Removed: {diff.removed.map((p: string) => <code key={p} className="font-mono bg-white px-1.5 py-0.5 rounded mr-1">{p}</code>)}</p>}
+                          {diff.added?.length > 0 && <p className="text-xs text-rose-700">Added: {diff.added.map((p: string) => <code key={p} className="font-mono bg-white px-1.5 py-0.5 rounded mr-1">{p}</code>)}</p>}
+                          {diff.removed?.length > 0 && <p className="text-xs text-rose-700 mt-1">Removed: {diff.removed.map((p: string) => <code key={p} className="font-mono bg-white px-1.5 py-0.5 rounded mr-1">{p}</code>)}</p>}
                         </div>
                       ) : (
                         <p className="text-xs text-slate-400">No permission changes detected from the prior version snapshot</p>

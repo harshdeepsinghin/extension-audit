@@ -1,0 +1,65 @@
+name: Bug report
+description: Something in ExtensionAudit does not work as documented
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include credentials, database dumps, or non-public extension code.
+        For a security vulnerability, use the private advisory link instead of this form.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start the API with ...
+        2. Scan extension ID ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: extension-id
+    attributes:
+      label: Extension ID or package
+      description: Only include a public Chrome Web Store ID, or say "uploaded ZIP".
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Backend / API
+        - Static scanner or rules
+        - Scoring or recommendation
+        - Reputation scraper
+        - Frontend dashboard
+        - Companion Chrome extension
+        - Docker / deployment
+        - Documentation
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: v0.1.0 or a commit SHA
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: macOS 15, Python 3.12, Node 20, SQLite
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Paste the relevant API or browser console output.
+      render: shell

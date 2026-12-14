@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import shutil
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
@@ -14,8 +15,24 @@ from app.analysis.js_scanner import JSScanner, extract_crx_or_zip
 from app.analysis.reputation import fetch_cws_reputation, download_crx_from_cws
 from app.analysis.risk_engine import calculate_risk_scores
 from app.analysis.recommendation import get_recommendation, get_recommendation_explanation
+from app.services.scan_tasks import get_or_create_placeholder_extension, background_scan_cws_extension
 
 router = APIRouter(prefix="/extensions", tags=["Extensions"])
+
+# Chrome extension IDs are always 32 lowercase characters in the range a-p
+# (each character encodes a hex nibble 0-9/a-f mapped to a-p).
+CWS_ID_PATTERN = re.compile(r"[a-p]{32}")
+
+def extract_cws_extension_id(value: str) -> Optional[str]:
+    """
+    Accepts either a bare 32-character Chrome Web Store extension ID or a
+    full store URL (chromewebstore.google.com/detail/..., chrome.google.com/webstore/detail/...,
+    with or without a slug/query string) and returns the extracted ID, or None if not found.
+    """
+    if not value:
+        return None
+    match = CWS_ID_PATTERN.search(value.strip().lower())
+    return match.group(0) if match else None
 
 def perform_scan_sync(
     db: Session,
@@ -39,8 +56,13 @@ def perform_scan_sync(
         import asyncio
         reputation_data = asyncio.run(fetch_cws_reputation(extension_id))
         store_url = reputation_data.get("store_url")
-        developer = reputation_data.get("developer") or "Unknown Developer"
-        name = reputation_data.get("name") or f"Extension {extension_id}"
+        if reputation_data.get("fetched_successfully"):
+            developer = reputation_data.get("developer") or "Unknown Developer"
+            name = reputation_data.get("name") or "Unknown Extension"
+        else:
+            # A blocked or empty scrape must not be treated as real reputation
+            # data, and must not replace the manifest-derived name.
+            reputation_data = None
         
         # Download CRX
         crx_filename = f"{extension_id}.crx"
@@ -225,7 +247,9 @@ def perform_scan_sync(
         db.commit()
 
     # 8. Save Reputation
-    if reputation_data:
+    # Only a successful scrape is stored; failed lookups leave any previously
+    # good reputation untouched.
+    if reputation_data and reputation_data.get("fetched_successfully"):
         db_rep = db.query(models.Reputation).filter(models.Reputation.extension_id == db_ext.id).first()
         if db_rep:
             db_rep.store_rating = reputation_data["store_rating"]
@@ -288,228 +312,72 @@ def perform_scan_sync(
     
     return db_ext
 
-def perform_scan_stateless(
-    extension_id: Optional[str] = None,
-    manifest_str: Optional[str] = None,
-    zip_path: Optional[str] = None
-) -> schemas.ExtensionDetailSchema:
-    """
-    Performs core extension analysis statelessly without DB writes.
-    Handles manifest extraction, reputation lookup, JS scanning, and scoring.
-    """
-    reputation_data = None
-    store_url = None
-    developer = "Unknown Developer"
-    name = "Unknown Extension"
-    
-    if extension_id and not zip_path and not manifest_str:
-        import asyncio
-        reputation_data = asyncio.run(fetch_cws_reputation(extension_id))
-        store_url = reputation_data.get("store_url")
-        developer = reputation_data.get("developer") or "Unknown Developer"
-        name = reputation_data.get("name") or f"Extension {extension_id}"
-        
-        crx_filename = f"{extension_id}.crx"
-        crx_path = os.path.join(settings.DATA_DIR, "downloads", crx_filename)
-        os.makedirs(os.path.dirname(crx_path), exist_ok=True)
-        
-        downloaded = asyncio.run(download_crx_from_cws(extension_id, crx_path))
-        if not downloaded:
-            raise ValueError("Failed to download extension from Chrome Web Store.")
-        
-        zip_path = crx_path
-
-    extracted_dir = None
-    if zip_path:
-        extract_folder_name = extension_id or f"stateless_{int(datetime.utcnow().timestamp())}"
-        extracted_dir = os.path.join(settings.DATA_DIR, "extensions", extract_folder_name)
-        
-        if os.path.exists(extracted_dir):
-            shutil.rmtree(extracted_dir)
-            
-        success = extract_crx_or_zip(zip_path, extracted_dir)
-        if not success:
-            raise ValueError("Failed to extract ZIP/CRX package.")
-            
-        manifest_file_path = os.path.join(extracted_dir, "manifest.json")
-        if not os.path.exists(manifest_file_path):
-            raise ValueError("Extension package missing manifest.json.")
-            
-        with open(manifest_file_path, "r", encoding="utf-8", errors="ignore") as f:
-            manifest_str = f.read()
-
-    if not manifest_str:
-        raise ValueError("No manifest file provided or extracted.")
-
-    parsed_manifest = parse_manifest_data(manifest_str)
-    if not name or name == "Unknown Extension":
-        name = parsed_manifest["name"]
-    if not developer or developer == "Unknown Developer":
-        developer = parsed_manifest["developer"]
-    version_str = parsed_manifest["version"]
-    final_ext_id = extension_id or f"local_{name.lower().replace(' ', '_')}"
-    logo_url = reputation_data.get("logo_url") if reputation_data else None
-
-    permissions_list = []
-    perm_schemas = []
-    for idx, p in enumerate(parsed_manifest["permissions"]):
-        weight = get_permission_risk(p)
-        permissions_list.append({"permission_name": p, "type": "api", "risk_weight": weight})
-        perm_schemas.append(schemas.PermissionSchema(
-            id=idx + 1, permission_name=p, type="api", risk_weight=weight
-        ))
-    for idx, p in enumerate(parsed_manifest["host_permissions"]):
-        weight = get_permission_risk(p)
-        permissions_list.append({"permission_name": p, "type": "host", "risk_weight": weight})
-        perm_schemas.append(schemas.PermissionSchema(
-            id=len(parsed_manifest["permissions"]) + idx + 1, permission_name=p, type="host", risk_weight=weight
-        ))
-
-    findings_list = []
-    finding_schemas = []
-    if extracted_dir:
-        scanner = JSScanner()
-        raw_findings = scanner.scan_directory(extracted_dir)
-        for idx, f in enumerate(raw_findings):
-            findings_list.append(f)
-            finding_schemas.append(schemas.FindingSchema(
-                id=idx + 1,
-                category=f["category"],
-                rule_id=f["rule_id"],
-                severity=f["severity"],
-                file_path=f["file_path"],
-                line_number=f.get("line_number"),
-                snippet=f.get("snippet", ""),
-                description=f["description"]
-            ))
-
-    rep_schema = None
-    rep_dict = None
-    if reputation_data:
-        rep_dict = {
-            "fetched_successfully": True,
-            "store_rating": reputation_data.get("store_rating", 0.0),
-            "install_count": reputation_data.get("install_count", "0"),
-            "last_store_update": reputation_data.get("last_store_update"),
-            "developer_verified": reputation_data.get("developer_verified", False)
-        }
-        rep_schema = schemas.ReputationSchema(
-            store_rating=reputation_data.get("store_rating", 0.0),
-            install_count=reputation_data.get("install_count", "0"),
-            last_store_update=reputation_data.get("last_store_update"),
-            developer_verified=reputation_data.get("developer_verified", False),
-            privacy_policy_url=reputation_data.get("privacy_policy_url"),
-            fetched_at=datetime.utcnow()
-        )
-
-    scores = calculate_risk_scores(permissions_list, findings_list, rep_dict)
-    rec_action = get_recommendation(
-        scores["classification"],
-        scores["total_score"],
-        False,
-        rep_dict
-    )
-
-    risk_score_schema = schemas.RiskScoreSchema(
-        permission_score=scores["permission_score"],
-        code_score=scores["code_score"],
-        privacy_score=scores["privacy_score"],
-        reputation_score=scores["reputation_score"],
-        maintenance_score=scores["maintenance_score"],
-        total_score=scores["total_score"],
-        classification=scores["classification"],
-        recommendation=rec_action,
-        computed_at=datetime.utcnow()
-    )
-
-    now = datetime.utcnow()
-    ver_detail = schemas.ExtensionVersionDetailSchema(
-        id=1,
-        version=version_str,
-        scanned_at=now,
-        is_current=True,
-        permission_diff=None,
-        manifest_json=manifest_str,
-        permissions=perm_schemas,
-        findings=finding_schemas,
-        risk_score=risk_score_schema
-    )
-
-    ver_schema = schemas.ExtensionVersionSchema(
-        id=1,
-        version=version_str,
-        scanned_at=now,
-        is_current=True,
-        permission_diff=None
-    )
-
-    return schemas.ExtensionDetailSchema(
-        id=0,
-        extension_id=final_ext_id,
-        name=name,
-        developer=developer,
-        current_version=version_str,
-        first_seen=now,
-        last_scanned=now,
-        store_url=store_url,
-        logo_url=logo_url,
-        reputation=rep_schema,
-        current_version_detail=ver_detail,
-        versions=[ver_schema]
-    )
-
-@router.post("/scan", response_model=schemas.ExtensionDetailSchema)
+@router.post("/scan", response_model=schemas.ExtensionSchema)
 def scan_extension(
-    payload: schemas.ExtensionScanRequest
+    payload: schemas.ExtensionScanRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db)
 ):
     """
-    Statelessly scans a Chrome Web Store extension by ID or checks manifest directly.
-    Returns calculated risk report without server DB persistence.
+    Scans a Chrome Web Store extension by ID, or checks manifest directly.
+
+    For cws_id, the reputation scrape + CRX download + code scan involve several
+    seconds of network I/O, so this returns a placeholder row immediately and runs
+    the actual scan in the background. Callers should refresh (or poll) the
+    extension to see it fill in once the background scan completes.
     """
     if payload.source == "cws_id":
-        cws_id = payload.value.strip()
-        if len(cws_id) != 32:
-            raise HTTPException(status_code=400, detail="Invalid Chrome Web Store ID format. Must be 32 characters.")
-        try:
-            return perform_scan_stateless(extension_id=cws_id)
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"Scan error: {str(e)}")
-            
+        cws_id = extract_cws_extension_id(payload.value)
+        if not cws_id:
+            raise HTTPException(status_code=400, detail="Invalid Chrome Web Store ID or URL. Provide a 32-character extension ID or a Chrome Web Store listing URL.")
+        db_ext = get_or_create_placeholder_extension(db, cws_id)
+        background_tasks.add_task(background_scan_cws_extension, cws_id)
+        return db_ext
+
     elif payload.source == "manifest":
         try:
-            return perform_scan_stateless(extension_id=None, manifest_str=payload.value)
+            db_ext = perform_scan_sync(db, extension_id=None, manifest_str=payload.value)
+            return db_ext
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Manifest parse error: {str(e)}")
             
     else:
         raise HTTPException(status_code=400, detail="Unsupported source. Use 'cws_id' or 'manifest'. For ZIP uploads, use /scan/file.")
 
-@router.post("/scan/file", response_model=schemas.ExtensionDetailSchema)
+@router.post("/scan/file", response_model=schemas.ExtensionSchema)
 def scan_zip_file(
-    file: UploadFile = File(...)
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db)
 ):
     """
-    Uploads and statelessly scans an extension in ZIP or CRX format.
+    Uploads and scans an extension in ZIP or CRX format.
     """
-    if not file.filename.endswith((".zip", ".crx")):
+    filename = file.filename or ""
+    # The multipart filename is attacker-controlled. Keep only a bare basename
+    # so a crafted name cannot escape the upload directory.
+    safe_name = os.path.basename(filename)
+    if not safe_name or safe_name != filename:
+        raise HTTPException(status_code=400, detail="Invalid file name.")
+    if not safe_name.lower().endswith((".zip", ".crx")):
         raise HTTPException(status_code=400, detail="File must be a .zip or .crx extension package.")
         
+    # Save file temporarily
     upload_dir = os.path.join(settings.DATA_DIR, "uploads")
     os.makedirs(upload_dir, exist_ok=True)
-    temp_file_path = os.path.join(upload_dir, file.filename)
+    temp_file_path = os.path.join(upload_dir, safe_name)
     
     try:
         with open(temp_file_path, "wb") as f:
             shutil.copyfileobj(file.file, f)
             
-        return perform_scan_stateless(extension_id=None, zip_path=temp_file_path)
+        db_ext = perform_scan_sync(db, extension_id=None, zip_path=temp_file_path)
+        return db_ext
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"File scan error: {str(e)}")
     finally:
+        # Clean up temp file
         if os.path.exists(temp_file_path):
             os.remove(temp_file_path)
-
-from sqlalchemy.orm import Session, joinedload, selectinload
 
 @router.get("", response_model=List[schemas.ExtensionDetailSchema])
 def list_extensions(
@@ -520,16 +388,8 @@ def list_extensions(
 ):
     """
     Lists extensions with optional filters for risk level, permission name, and text search.
-    Eagerly loads relationships for maximum query performance.
     """
-    query = db.query(models.Extension).options(
-        joinedload(models.Extension.reputation),
-        selectinload(models.Extension.versions).options(
-            joinedload(models.ExtensionVersion.risk_score),
-            selectinload(models.ExtensionVersion.permissions),
-            selectinload(models.ExtensionVersion.findings)
-        )
-    )
+    query = db.query(models.Extension)
     
     if search:
         search_filter = f"%{search}%"
@@ -543,10 +403,27 @@ def list_extensions(
     results = []
     
     for ext in extensions:
-        # Get current version from memory
-        curr_ver = next((v for v in ext.versions if v.is_current), None)
+        # Fetch current version
+        curr_ver = db.query(models.ExtensionVersion).filter(
+            models.ExtensionVersion.extension_id == ext.id,
+            models.ExtensionVersion.is_current == True
+        ).first()
         
         if not curr_ver:
+            # Placeholder rows created while a background scan is queued have no
+            # version yet, but they must still appear so the UI can show progress
+            # and poll for completion. They carry no risk/permission data, so any
+            # risk or permission filter must exclude them.
+            if risk or permission:
+                continue
+            ext_schema = schemas.ExtensionDetailSchema.from_orm(ext)
+            if ext.reputation:
+                ext_schema.reputation = schemas.ReputationSchema.from_orm(ext.reputation)
+            history = db.query(models.ExtensionVersion).filter(
+                models.ExtensionVersion.extension_id == ext.id
+            ).order_by(models.ExtensionVersion.scanned_at.desc()).all()
+            ext_schema.versions = [schemas.ExtensionVersionSchema.from_orm(v) for v in history]
+            results.append(ext_schema)
             continue
             
         # Apply risk classification filter
@@ -555,7 +432,10 @@ def list_extensions(
             
         # Apply permission filter
         if permission:
-            has_perm = any(p.permission_name == permission for p in curr_ver.permissions)
+            has_perm = db.query(models.Permission).filter(
+                models.Permission.extension_version_id == curr_ver.id,
+                models.Permission.permission_name == permission
+            ).first()
             if not has_perm:
                 continue
                 
@@ -589,7 +469,9 @@ def list_extensions(
         ext_schema.current_version_detail = ver_detail
         
         # History list
-        history = sorted(ext.versions, key=lambda v: v.scanned_at, reverse=True)
+        history = db.query(models.ExtensionVersion).filter(
+            models.ExtensionVersion.extension_id == ext.id
+        ).order_by(models.ExtensionVersion.scanned_at.desc()).all()
         ext_schema.versions = [schemas.ExtensionVersionSchema.from_orm(v) for v in history]
         
         results.append(ext_schema)
@@ -600,22 +482,16 @@ def list_extensions(
 def get_extension_detail(id: int, db: Session = Depends(get_db)):
     """
     Fetches details of a specific extension by database ID.
-    Eagerly loads all version, permission, finding, and reputation relationships.
     """
-    ext = db.query(models.Extension).options(
-        joinedload(models.Extension.reputation),
-        selectinload(models.Extension.versions).options(
-            joinedload(models.ExtensionVersion.risk_score),
-            selectinload(models.ExtensionVersion.permissions),
-            selectinload(models.ExtensionVersion.findings)
-        )
-    ).filter(models.Extension.id == id).first()
-    
+    ext = db.query(models.Extension).filter(models.Extension.id == id).first()
     if not ext:
         raise HTTPException(status_code=404, detail="Extension not found.")
         
-    # Get current version from pre-loaded versions
-    curr_ver = next((v for v in ext.versions if v.is_current), None)
+    # Get current version
+    curr_ver = db.query(models.ExtensionVersion).filter(
+        models.ExtensionVersion.extension_id == ext.id,
+        models.ExtensionVersion.is_current == True
+    ).first()
     
     ext_schema = schemas.ExtensionDetailSchema.from_orm(ext)
     
@@ -643,8 +519,10 @@ def get_extension_detail(id: int, db: Session = Depends(get_db)):
         )
         ext_schema.current_version_detail = ver_detail
         
-    # Load all version history from pre-loaded versions
-    history = sorted(ext.versions, key=lambda v: v.scanned_at, reverse=True)
+    # Load all version history
+    history = db.query(models.ExtensionVersion).filter(
+        models.ExtensionVersion.extension_id == ext.id
+    ).order_by(models.ExtensionVersion.scanned_at.desc()).all()
     ext_schema.versions = [schemas.ExtensionVersionSchema.from_orm(v) for v in history]
     
     return ext_schema

@@ -206,10 +206,6 @@ function render() {
         </div>
         <div class="ext-actions-col">
           <span class="badge-score ${ext.severityClass}">${ext.score} ${ext.classification}</span>
-          <label class="switch">
-            <input type="checkbox" class="toggle-status" ${ext.enabled ? 'checked' : ''}>
-            <span class="slider"></span>
-          </label>
           <button class="toggle-details">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" class="arrow-icon">
               <path d="m6 9 6 6 6-6"/>
@@ -222,31 +218,13 @@ function render() {
         <div class="permissions-list">
           ${renderPermissions(ext.permissions)}
         </div>
-        <div class="details-actions">
-          <button class="btn-uninstall">
-            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2M10 11v6M14 11v6"/>
-            </svg>
-            Uninstall
-          </button>
-        </div>
+        <p class="details-note">Local heuristic preview. Open the dashboard for the full scan and recommendation.</p>
       </div>
     `;
-
-    // Toggle status listener
-    card.querySelector('.toggle-status').addEventListener('change', (e) => {
-      const enabled = e.target.checked;
-      toggleExtension(ext.id, enabled);
-    });
 
     // Toggle details expand/collapse listener
     card.querySelector('.toggle-details').addEventListener('click', () => {
       card.classList.toggle('expanded');
-    });
-
-    // Uninstall click listener
-    card.querySelector('.btn-uninstall').addEventListener('click', () => {
-      uninstallExtension(ext.id);
     });
 
     container.appendChild(card);
@@ -268,35 +246,6 @@ function renderPermissions(perms) {
       </div>
     </div>
   `).join('');
-}
-
-// Toggle enabled status
-function toggleExtension(id, enabled) {
-  if (typeof chrome !== 'undefined' && chrome.management) {
-    chrome.management.setEnabled(id, enabled, () => {
-      loadExtensions();
-    });
-  } else {
-    // Mock toggle state in browser tab
-    const ext = allExtensions.find(e => e.id === id);
-    if (ext) ext.enabled = enabled;
-    loadExtensions();
-  }
-}
-
-// Uninstall extension
-function uninstallExtension(id) {
-  if (typeof chrome !== 'undefined' && chrome.management) {
-    chrome.management.uninstall(id, { showConfirmDialog: true }, () => {
-      loadExtensions();
-    });
-  } else {
-    // Mock remove state in browser tab
-    if (confirm("Mock: Are you sure you want to uninstall this extension?")) {
-      allExtensions = allExtensions.filter(e => e.id !== id);
-      loadExtensions();
-    }
-  }
 }
 
 // Mock extensions data for testing locally inside regular browser window
