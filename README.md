@@ -7,9 +7,11 @@
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab.svg)](https://www.python.org/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org/)
 
-![Annotated scan flow — demo data](docs/assets/scan-flow.gif)
+[![ExtensionAudit promo — scan, score, and weighted risk breakdown](docs/assets/promo.gif)](docs/assets/promo.mp4)
 
-*Annotated walkthrough: scan by store ID → background analysis → score and recommendation. Demo data.*
+*15-second promo: scan by store ID → score and recommendation → weighted breakdown. Click for the MP4 with sound. Demo data.*
+
+Prefer the step-by-step version? [Annotated scan flow](docs/assets/scan-flow.gif).
 
 ## What it does
 
