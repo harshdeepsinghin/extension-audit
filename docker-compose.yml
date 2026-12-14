@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   db:
     image: postgres:15-alpine
@@ -13,6 +11,11 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d extension_audit"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   api:
     build:
@@ -21,15 +24,17 @@ services:
     container_name: extension_audit_api
     restart: always
     environment:
-      - DATABASE_URL=postgresql://postgres:postgres@db:5432/extension_audit
+      - DATABASE_URL=postgresql+psycopg2://postgres:postgres@db:5432/extension_audit
       - DATA_DIR=/workspace/data
       - RULES_PATH=/workspace/app/analysis/rules.json
+      - SEED_DEMO_DATA=true
     ports:
       - "8000:8000"
     volumes:
       - ./data:/workspace/data
     depends_on:
-      - db
+      db:
+        condition: service_healthy
 
   web:
     build:
@@ -46,4 +51,3 @@ services:
 
 volumes:
   postgres_data:
-  extension_data:
