@@ -86,3 +86,10 @@ def test_scan_fails_clearly_when_download_fails(monkeypatch, db_session):
 
     with pytest.raises(ValueError, match="Failed to download"):
         perform_scan_sync(db_session, extension_id=VALID_ID)
+
+
+def test_placeholder_extension_appears_in_list(client, db_session):
+    ext = get_or_create_placeholder_extension(db_session, "b" * 32)
+    rows = client.get("/extensions").json()
+    assert [row["id"] for row in rows] == [ext.id]
+    assert rows[0]["name"].startswith("Fetching details for")

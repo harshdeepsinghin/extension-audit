@@ -397,6 +397,17 @@ def list_extensions(
         ).first()
         
         if not curr_ver:
+            # Placeholder rows created while a background scan is queued have no
+            # version yet, but they must still appear so the UI can show progress
+            # and poll for completion.
+            ext_schema = schemas.ExtensionDetailSchema.from_orm(ext)
+            if ext.reputation:
+                ext_schema.reputation = schemas.ReputationSchema.from_orm(ext.reputation)
+            history = db.query(models.ExtensionVersion).filter(
+                models.ExtensionVersion.extension_id == ext.id
+            ).order_by(models.ExtensionVersion.scanned_at.desc()).all()
+            ext_schema.versions = [schemas.ExtensionVersionSchema.from_orm(v) for v in history]
+            results.append(ext_schema)
             continue
             
         # Apply risk classification filter
