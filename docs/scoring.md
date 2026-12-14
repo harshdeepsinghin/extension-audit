@@ -20,7 +20,7 @@ Each declared API permission has a weight. The weights are summed and capped at 
 
 Host permissions (`<all_urls>`, `*://*/*`, or any pattern containing `://`) all receive **30**.
 
-Only **required** API permissions and **required host** permissions are scored. Optional API permissions are parsed and stored in the manifest data but are not added to the permission score.
+Only **required** API permissions and host permissions are scored. Optional API permissions are parsed and stored in the manifest data but are not added to the permission score; optional host permissions are treated like required host permissions because they grant the same access once requested.
 
 ### 2. Code score
 

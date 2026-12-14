@@ -24,8 +24,9 @@ ExtensionAudit is a **read-only, static analysis** tool. It is built to help a r
 - Scan results are stored in the configured database (SQLite by default, PostgreSQL in Docker).
 - The backend sends no telemetry. Outbound requests go only to Chrome Web Store endpoints for the CRX package and listing page.
 - The dashboard stores no credentials. It talks to the API at `NEXT_PUBLIC_API_URL`.
+- The API has **no authentication**. Docker binds it, the dashboard, and PostgreSQL to `127.0.0.1` so a quickstart on a laptop is not reachable from the local network. If you change the bindings, put it behind an authenticating proxy first.
 
-If you deploy this for a team, treat the database and `data/` directory as sensitive: they contain the extension inventory and employee mapping.
+If you deploy this for a team, treat the database and `data/` directory as sensitive: they contain the extension inventory and employee mapping. Restrict API access with `ALLOWED_ORIGINS`, and keep the service on a trusted network.
 
 ## Legal and ethical use
 

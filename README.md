@@ -56,6 +56,8 @@ docker compose up --build
 
 Open **http://localhost:3000**. The stack starts PostgreSQL, the API, and the dashboard, and seeds demo data on first run (`SEED_DEMO_DATA=true`). API docs: **http://localhost:8000/docs**.
 
+> The quickstart has **no authentication** and publishes every port on loopback only (`127.0.0.1` by default). Do not expose it to a network or the internet as-is; read [docs/security-model.md](docs/security-model.md) first.
+
 ### Local development
 
 Requires Python 3.12+ and Node 20+.
