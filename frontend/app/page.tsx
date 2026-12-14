@@ -338,7 +338,7 @@ export default function Dashboard() {
       {/* Priority table */}
       <Card className="border-0 shadow-sm bg-white">
         <div className="flex items-center justify-between px-5 py-4 border-b" style={{ borderColor: "#eef0f3" }}>
-          <p className="text-sm font-medium text-slate-700">Priority removals</p>
+          <p className="text-sm font-medium text-slate-700">Highest risk extensions</p>
           <Link href="/extensions">
             <Button variant="ghost" size="sm" className="text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 gap-1.5 text-sm">
               View all <ArrowRight className="w-3.5 h-3.5" />

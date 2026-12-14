@@ -114,7 +114,7 @@ export default function ExtensionsList() {
 
   // Auto-fetch modal
   const [isFetchOpen, setIsFetchOpen] = useState(false);
-  const [fetchingState, setFetchingState] = useState<"idle" | "scanning" | "results" | "importing">("idle");
+  const [fetchingState, setFetchingState] = useState<"idle" | "scanning" | "results" | "importing" | "unavailable">("idle");
   const [discoveredExtensions, setDiscoveredExtensions] = useState<DiscoveredExtension[]>([]);
   const [importProgress, setImportProgress] = useState(0);
   const [importTotal, setImportTotal] = useState(0);
@@ -378,42 +378,25 @@ export default function ExtensionsList() {
   };
 
   // Auto-fetch
-  const commonExtensions = [
-    { id: "cjpalhdlnbpafiamejdnhcphjbkeiagm", name: "uBlock Origin", developer: "Raymond Hill", isChecked: true },
-    { id: "nkbihfbeogaeaoehlefnkodbefgpgknn", name: "MetaMask", developer: "metamask.io", isChecked: true },
-    { id: "kbfnbcaeplbcioakkpcpgfkobkghlhen", name: "Grammarly", developer: "Grammarly Inc.", isChecked: false },
-    { id: "cfhdojbkjhnklbpkdaibdccddilifddb", name: "Adblock Plus", developer: "adblockplus.org", isChecked: false },
-    { id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden Password Manager", developer: "Bitwarden Inc.", isChecked: true },
-    { id: "aapbdbdomjkkjkaonfhkkikfgjllcleb", name: "Google Translate", developer: "Google", isChecked: false },
-  ];
-
   const handleAutoFetch = () => {
     setIsFetchOpen(true);
     setFetchingState("scanning");
 
     const hasExtension = typeof document !== "undefined" && document.documentElement.hasAttribute("data-extensionaudit-installed");
-    if (hasExtension) {
-      // Request live extensions list from the helper extension content script
-      window.postMessage({ source: "page", action: "get_extensions" }, "*");
-
-      // Setup backup timeout in case message channel does not reply
-      autoFetchTimerRef.current = setTimeout(() => {
-        autoFetchTimerRef.current = null;
-        setFetchingState(current => {
-          if (current === "scanning") {
-            setDiscoveredExtensions(commonExtensions);
-            return "results";
-          }
-          return current;
-        });
-      }, 3000);
-    } else {
-      // Extension not detected, fall back to default mock list
-      setTimeout(() => {
-        setDiscoveredExtensions(commonExtensions);
-        setFetchingState("results");
-      }, 1500);
+    if (!hasExtension) {
+      setFetchingState("unavailable");
+      return;
     }
+
+    // Request live extensions list from the helper extension content script
+    window.postMessage({ source: "page", action: "get_extensions" }, "*");
+
+    // The helper normally answers within a second; if it does not, say so
+    // instead of inventing an inventory.
+    autoFetchTimerRef.current = setTimeout(() => {
+      autoFetchTimerRef.current = null;
+      setFetchingState(current => (current === "scanning" ? "unavailable" : current));
+    }, 3000);
   };
 
   const toggleDiscovered = (id: string) =>
@@ -777,15 +760,26 @@ export default function ExtensionsList() {
               <Cpu className="w-4.5 h-4.5 text-indigo-600" /> Auto-fetch from browser
             </DialogTitle>
             <DialogDescription className="text-sm text-slate-500 mt-1">
-              Discover extensions active in your browser and import their security profiles.
-              <span className="block mt-1.5 text-xs text-amber-600 bg-amber-50 px-2 py-1 rounded-md">Demo mode — showing a curated list of common extensions for testing.</span>
+              Discover extensions active in your browser through the companion extension in <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">extension/</code>.
             </DialogDescription>
           </div>
 
           {fetchingState === "scanning" && (
             <div className="flex flex-col items-center justify-center py-12 gap-3">
               <Loader2 className="w-6 h-6 text-indigo-500 animate-spin" />
-              <p className="text-sm text-slate-500">Scanning browser extension registry...</p>
+              <p className="text-sm text-slate-500">Asking the companion extension for your installed extensions...</p>
+            </div>
+          )}
+
+          {fetchingState === "unavailable" && (
+            <div className="p-6 space-y-4">
+              <p className="text-sm text-slate-700 font-medium">Companion extension not detected.</p>
+              <p className="text-sm text-slate-500">
+                Auto-fetch reads your real browser inventory, so it needs the unpacked bridge in <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">extension/</code>.
+                Load it from <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">chrome://extensions</code> with Developer mode on, then reopen this dialog.
+              </p>
+              <p className="text-xs text-slate-400">You can still scan an extension by ID, manifest, or package from the Scan dialog.</p>
+              <Button variant="outline" onClick={() => setIsFetchOpen(false)} className="w-full border-slate-200 text-slate-600 hover:bg-slate-50 text-sm">Close</Button>
             </div>
           )}
 

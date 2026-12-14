@@ -17,6 +17,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { API_BASE } from "@/lib/config";
+import { isPendingExtensionName } from "@/lib/utils";
 
 // ─── Permission knowledge base ─────────────────────────────────────────────
 const PERMISSION_INFO: Record<string, {
@@ -312,6 +313,17 @@ export default function ExtensionDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  const pendingScan = !!ext && isPendingExtensionName(ext.name);
+
+  // A scan queued from the list returns a placeholder row. Poll it so this page
+  // fills in when the background analysis finishes, instead of going stale.
+  useEffect(() => {
+    if (!pendingScan) return;
+    const timer = setInterval(() => fetchDetail(false), 2000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingScan, id]);
+
   const handleDelete = async () => {
     if (!ext) return;
     setDeleting(true);
@@ -351,6 +363,20 @@ export default function ExtensionDetail() {
       <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto mb-4" />
       <p className="text-sm font-medium text-slate-800 mb-4">{error || "Extension not found."}</p>
       <Link href="/extensions"><Button variant="outline" size="sm" className="border-slate-200 text-slate-600">Back to extensions</Button></Link>
+    </Card>
+  );
+
+  if (pendingScan) return (
+    <Card className="max-w-lg mx-auto mt-12 border-0 shadow-sm bg-white p-8 text-center">
+      <RefreshCw className="w-8 h-8 text-indigo-500 animate-spin mx-auto mb-4" />
+      <p className="text-sm font-semibold text-slate-800">Scan in progress</p>
+      <p className="text-sm text-slate-500 mt-2">
+        Fetching the package and analyzing <span className="font-mono text-xs">{ext.extension_id}</span>.
+        This page updates automatically when the scan finishes.
+      </p>
+      <Link href="/extensions" className="inline-block mt-5">
+        <Button variant="outline" size="sm" className="border-slate-200 text-slate-600">Back to extensions</Button>
+      </Link>
     </Card>
   );
 

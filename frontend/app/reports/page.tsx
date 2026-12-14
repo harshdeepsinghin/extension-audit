@@ -40,8 +40,8 @@ export default function ReportsExport() {
             <div>
               <h2 className="text-sm font-semibold text-slate-800">Security audit report</h2>
               <p className="text-sm text-slate-500 mt-1 leading-relaxed">
-                Downloads a full CSV log of all scanned extensions including permission counts, static scanner detections,
-                risk scoring indices, final classifications, and remediation recommendations.
+                Downloads a CSV of every scanned extension with its version, risk scores,
+                classification, recommendation, and scan timestamps.
               </p>
             </div>
           </div>
