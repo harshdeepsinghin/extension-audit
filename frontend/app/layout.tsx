@@ -11,7 +11,7 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: "ExtensionAudit — Extension Security Analysis",
-  description: "Enterprise platform for static analysis, permissions auditing, and risk assessment of browser extensions.",
+  description: "Self-hosted browser-extension risk auditor: static analysis, permission scoring, and org-wide visibility.",
 };
 
 export default function RootLayout({

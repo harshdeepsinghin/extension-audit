@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { API_BASE } from "@/lib/config";
-import { extractExtensionId, isPendingExtensionName } from "@/lib/utils";
+import { extractExtensionId, isFailedExtensionName, isPendingExtensionName } from "@/lib/utils";
 
 interface Extension {
   id: number;
@@ -510,6 +510,7 @@ export default function ExtensionsList() {
               {sortedExtensions.map(ext => {
                 const score = ext.current_version_detail?.risk_score;
                 const pending = isPendingExtensionName(ext.name);
+                const failed = isFailedExtensionName(ext.name);
                 return (
                   <TableRow key={ext.id} className="hover:bg-slate-50/40 border-b last:border-0 transition-colors" style={{ borderColor: "#eef0f3" }}>
                     <TableCell className="py-3.5 px-5">
@@ -526,7 +527,7 @@ export default function ExtensionsList() {
                           </div>
                         )}
                         <Link href={`/extensions/${ext.id}`} className="text-sm font-medium text-slate-800 hover:text-indigo-600 transition-colors truncate max-w-[200px]">
-                          {pending ? "Scanning extension..." : ext.name}
+                          {pending ? "Scanning extension..." : failed ? "Scan failed" : ext.name}
                         </Link>
                       </div>
                     </TableCell>
@@ -546,6 +547,8 @@ export default function ExtensionsList() {
                     <TableCell className="py-3.5 px-5">
                       {score ? (
                         <span className={`text-sm ${recColor(score.recommendation)}`}>{score.recommendation}</span>
+                      ) : failed ? (
+                        <span className="text-sm text-rose-600">Failed — retry from detail page</span>
                       ) : (
                         <span className="text-sm text-slate-400 inline-flex items-center gap-1.5">
                           {pending && <Loader2 className="w-3 h-3 animate-spin" />}

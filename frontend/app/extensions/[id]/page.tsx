@@ -17,7 +17,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { API_BASE } from "@/lib/config";
-import { isPendingExtensionName } from "@/lib/utils";
+import { isFailedExtensionName, isPendingExtensionName } from "@/lib/utils";
 
 // ─── Permission knowledge base ─────────────────────────────────────────────
 const PERMISSION_INFO: Record<string, {
@@ -381,6 +381,7 @@ export default function ExtensionDetail() {
   );
 
   const currentVer = ext.current_version_detail;
+  const failedScan = isFailedExtensionName(ext.name);
   const score = currentVer?.risk_score;
   const permissions = currentVer?.permissions || [];
   const findings = currentVer?.findings || [];
@@ -539,6 +540,18 @@ export default function ExtensionDetail() {
       </Card>
 
       {/* Verdict banner */}
+      {failedScan && !score && (
+        <div className="rounded-xl border px-5 py-4 flex items-start gap-3.5 bg-rose-50 border-rose-100 text-rose-700">
+          <AlertTriangle className="w-5 h-5 mt-0.5 flex-shrink-0" />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">The last scan failed</p>
+            <p className="text-sm mt-0.5 text-rose-600/90">
+              The package could not be downloaded or analyzed. Check the extension ID, then retry the scan.
+            </p>
+          </div>
+        </div>
+      )}
+
       {score && (
         <div className={`rounded-xl border px-5 py-4 flex items-start gap-3.5 ${verdictStyle(score.recommendation)}`}>
           {["Safe", "Low"].includes(score.classification)

@@ -17,3 +17,7 @@ export function extractExtensionId(value: string): string | null {
 export function isPendingExtensionName(name: string | null | undefined): boolean {
   return !!name && name.startsWith("Fetching details for");
 }
+
+export function isFailedExtensionName(name: string | null | undefined): boolean {
+  return !!name && name.startsWith("Scan failed for");
+}
