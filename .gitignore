@@ -53,3 +53,9 @@ yarn-error.log*
 brain/
 scratch/
 misc/
+# Deployment/infra artifacts that must not be published
+supabase/.temp/
+render.yaml
+frontend/vercel.json
+frontend/.vercel/
+*.tsbuildinfo
