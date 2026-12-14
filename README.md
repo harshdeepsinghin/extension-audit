@@ -137,7 +137,7 @@ See [docs/security-model.md](docs/security-model.md) for the full scope and lega
 
 ## Origin
 
-ExtensionAudit began as an academic/internship project and is now maintained as a standalone open-source tool. See the commit history for the full record.
+ExtensionAudit began as an academic project and is now maintained as a standalone open-source tool. See the commit history for the full record.
 
 ## License
 
