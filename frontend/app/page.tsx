@@ -301,7 +301,7 @@ export default function Dashboard() {
             {pieData.length > 0 ? (
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie data={pieData} cx="50%" cy="50%" innerRadius={58} outerRadius={78} paddingAngle={3} dataKey="value">
+                  <Pie data={pieData} cx="50%" cy="50%" innerRadius={58} outerRadius={78} paddingAngle={3} dataKey="value" isAnimationActive={false}>
                     {pieData.map((entry, i) => <Cell key={i} fill={entry.color} />)}
                   </Pie>
                   <Tooltip contentStyle={{ background: "#fff", border: "1px solid #eef0f3", borderRadius: 8, fontSize: 12, boxShadow: "0 4px 12px rgba(0,0,0,0.06)" }} />
@@ -322,7 +322,7 @@ export default function Dashboard() {
                   <XAxis dataKey="permission_name" stroke="#94a3b8" tick={{ fontSize: 9 }} />
                   <YAxis stroke="#94a3b8" tick={{ fontSize: 10 }} />
                   <Tooltip contentStyle={{ background: "#fff", border: "1px solid #eef0f3", borderRadius: 8, fontSize: 12, boxShadow: "0 4px 12px rgba(0,0,0,0.06)" }} />
-                  <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+                  <Bar dataKey="count" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                     {heatmap.map((entry, i) => {
                       const color = entry.risk_weight >= 50 ? "#f43f5e" : entry.risk_weight >= 30 ? "#f97316" : entry.risk_weight >= 15 ? "#eab308" : "#4f46e5";
                       return <Cell key={i} fill={color} />;

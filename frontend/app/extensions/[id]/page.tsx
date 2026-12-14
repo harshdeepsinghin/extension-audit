@@ -559,7 +559,7 @@ export default function ExtensionDetail() {
                     <Tooltip contentStyle={{ background: "#fff", border: "1px solid #eef0f3", borderRadius: 8, fontSize: 12, boxShadow: "0 4px 12px rgba(0,0,0,0.06)" }}
                       // eslint-disable-next-line @typescript-eslint/no-explicit-any
                       formatter={(v: any) => [`${v}/100`, "Score"]} />
-                    <Bar dataKey="value" radius={[0, 4, 4, 0]}>
+                    <Bar dataKey="value" radius={[0, 4, 4, 0]} isAnimationActive={false}>
                       {scoreChartData.map((e, i) => <Cell key={i} fill={e.color} />)}
                     </Bar>
                   </BarChart>
