@@ -60,7 +60,13 @@ def parse_manifest_data(manifest_str: str) -> Dict[str, Any]:
     name = data.get("name", "Unknown Extension")
     version = data.get("version", "0.0.1")
     manifest_version = data.get("manifest_version", 2)
-    developer = data.get("author", data.get("developer", {}).get("name", "Unknown Developer"))
+    author = data.get("author", data.get("developer"))
+    if isinstance(author, dict):
+        developer = author.get("name") or author.get("email") or "Unknown Developer"
+    elif isinstance(author, str) and author:
+        developer = author
+    else:
+        developer = "Unknown Developer"
 
     permissions_raw = data.get("permissions", [])
     optional_permissions_raw = data.get("optional_permissions", [])

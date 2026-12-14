@@ -3,7 +3,8 @@ import tempfile
 import pytest
 from app.analysis.manifest_parser import parse_manifest_data, get_permission_risk
 from app.analysis.js_scanner import JSScanner
-from app.analysis.risk_engine import calculate_risk_scores, parse_install_count
+from app.analysis.risk_engine import calculate_risk_scores, parse_install_count, calculate_maintenance_score
+from datetime import datetime
 
 def test_manifest_parser():
     mock_manifest = """
@@ -106,3 +107,12 @@ def test_risk_scoring_engine():
     assert scores["code_score"] == 50.0       # High (35) + Medium (15)
     assert scores["classification"] in ["Safe", "Low", "Medium", "High", "Critical"]
     assert scores["total_score"] > 0
+
+
+def test_maintenance_score_uses_current_date():
+    now = datetime(2030, 6, 1)
+    assert calculate_maintenance_score("June 2030", now=now) == 0.0
+    assert calculate_maintenance_score("June 2029", now=now) == 30.0
+    assert calculate_maintenance_score("June 2028", now=now) == 60.0
+    assert calculate_maintenance_score("June 2027", now=now) == 100.0
+    assert calculate_maintenance_score(None, now=now) == 30.0

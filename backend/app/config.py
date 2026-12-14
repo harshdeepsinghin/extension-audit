@@ -1,17 +1,27 @@
 import os
-from pydantic_settings import BaseSettings
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Anchor every default path to the repository instead of the current working
+# directory or a developer's machine. This keeps `pytest`, `uvicorn`, Docker,
+# and a fresh `git clone` behaving identically.
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = BACKEND_DIR.parent
+
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "ExtensionAudit API"
-    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./extension_audit.db")
-    DATA_DIR: str = os.getenv("DATA_DIR", "/Users/ektara/Documents/Programs/ExtensionAudit/data")
+    DATABASE_URL: str = os.getenv(
+        "DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'extension_audit.db'}"
+    )
+    DATA_DIR: str = os.getenv("DATA_DIR", str(REPO_ROOT / "data"))
     RULES_PATH: str = os.getenv(
-        "RULES_PATH", 
-        "/Users/ektara/Documents/Programs/ExtensionAudit/backend/app/analysis/rules.json"
+        "RULES_PATH", str(BACKEND_DIR / "app" / "analysis" / "rules.json")
     )
 
-    class Config:
-        env_file = ".env"
+    model_config = SettingsConfigDict(env_file=str(REPO_ROOT / ".env"))
+
 
 settings = Settings()
 
