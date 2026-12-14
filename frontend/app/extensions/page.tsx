@@ -4,17 +4,18 @@ import React, { useEffect, useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Search, Plus, Upload, CheckCircle2, Shield, ShieldAlert,
+  Search, Plus, Upload, CheckCircle2, ShieldAlert,
   Cpu, Sparkles, Loader2, ArrowRight, Trash2, Pencil,
-  ChevronUp, ChevronDown, MoreHorizontal
+  ChevronUp, ChevronDown
 } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { API_BASE } from "@/lib/config";
+import { extractExtensionId, isPendingExtensionName } from "@/lib/utils";
 
 interface Extension {
   id: number;
@@ -89,9 +90,11 @@ export default function ExtensionsList() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [scanType, setScanType] = useState<"file" | "manifest" | "cws_id">("file");
   const [cwsId, setCwsId] = useState("");
+  const resolvedCwsId = extractExtensionId(cwsId);
   const [manifestContent, setManifestContent] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [submittingCwsId, setSubmittingCwsId] = useState(false);
   const [scanStep, setScanStep] = useState(0);
   const [scanLogs, setScanLogs] = useState<string[]>([]);
   const apiErrorRef = useRef<string | null>(null);
@@ -144,14 +147,22 @@ export default function ExtensionsList() {
     } catch {}
   };
 
-  useEffect(() => { 
+  useEffect(() => {
     const timer = setTimeout(() => {
-      fetchExtensions(false); 
-      fetchPermissions(); 
+      fetchExtensions(false);
+      fetchPermissions();
     }, 0);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [riskFilter, permFilter]);
+
+  // While any extension is still an unscanned placeholder (just added, or a background
+  // scan still in flight from a CSV import), keep refreshing quietly so it fills in live.
+  useEffect(() => {
+    if (!extensions.some(e => isPendingExtensionName(e.name))) return;
+    const interval = setInterval(() => { fetchExtensions(false); }, 2500);
+    return () => clearInterval(interval);
+  }, [extensions, fetchExtensions]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -279,8 +290,43 @@ export default function ExtensionsList() {
 
   const scannedExtIdRef = useRef<number | null>(null);
 
+  // Merges a scanned/placeholder extension into the current list in place, so it
+  // (and its live-updating fields once the background scan finishes) is visible
+  // immediately without waiting for a full list refetch.
+  const upsertExtension = (ext: Extension) => {
+    setExtensions(prev => prev.some(e => e.id === ext.id)
+      ? prev.map(e => e.id === ext.id ? ext : e)
+      : [ext, ...prev]);
+  };
+
   const handleScanSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Store ID / URL scans resolve to a placeholder almost instantly (the actual
+    // reputation lookup + CRX download + code scan run in the background), so this
+    // path skips the multi-step animation and just closes as soon as it's queued.
+    if (scanType === "cws_id") {
+      const resolvedId = extractExtensionId(cwsId);
+      if (!resolvedId) { alert("Enter a valid 32-character extension ID or a Chrome Web Store URL."); return; }
+      setSubmittingCwsId(true);
+      try {
+        const res = await fetch(`${API_BASE}/extensions/scan`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: "cws_id", value: resolvedId }),
+        });
+        if (!res.ok) { const d = await res.json(); throw new Error(d.detail || "Scan failed"); }
+        const data = await res.json();
+        upsertExtension(data);
+        setIsModalOpen(false);
+        setCwsId("");
+      } catch (err) {
+        alert("Scan note: " + (err instanceof Error ? err.message : String(err)));
+      } finally {
+        setSubmittingCwsId(false);
+      }
+      return;
+    }
+
     setScanning(true);
     apiErrorRef.current = null;
     scannedExtIdRef.current = null;
@@ -301,13 +347,7 @@ export default function ExtensionsList() {
 
     try {
       let res;
-      if (scanType === "cws_id") {
-        if (cwsId.length !== 32) throw new Error("Extension ID must be exactly 32 characters.");
-        res = await fetch(`${API_BASE}/extensions/scan`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source: "cws_id", value: cwsId.trim() }),
-        });
-      } else if (scanType === "manifest") {
+      if (scanType === "manifest") {
         res = await fetch(`${API_BASE}/extensions/scan`, {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ source: "manifest", value: manifestContent }),
@@ -341,10 +381,10 @@ export default function ExtensionsList() {
   const commonExtensions = [
     { id: "cjpalhdlnbpafiamejdnhcphjbkeiagm", name: "uBlock Origin", developer: "Raymond Hill", isChecked: true },
     { id: "nkbihfbeogaeaoehlefnkodbefgpgknn", name: "MetaMask", developer: "metamask.io", isChecked: true },
-    { id: "kbfnbcaeplbciosnjhljdbhhokecjoba", name: "Grammarly", developer: "Grammarly Inc.", isChecked: false },
-    { id: "gighmmpiobklfepjocnamgkkbiglidom", name: "AdBlock Plus", developer: "adblockplus.org", isChecked: false },
-    { id: "pccascbofommdgagneaebbgoameamjdo", name: "Zoom Scheduler", developer: "zoom.us", isChecked: true },
-    { id: "aapocagodbhgbgihnbembjjgchibocic", name: "Google Translate", developer: "Google", isChecked: false },
+    { id: "kbfnbcaeplbcioakkpcpgfkobkghlhen", name: "Grammarly", developer: "Grammarly Inc.", isChecked: false },
+    { id: "cfhdojbkjhnklbpkdaibdccddilifddb", name: "Adblock Plus", developer: "adblockplus.org", isChecked: false },
+    { id: "nngceckbapebfimnlniiiahkandclblb", name: "Bitwarden Password Manager", developer: "Bitwarden Inc.", isChecked: true },
+    { id: "aapbdbdomjkkjkaonfhkkikfgjllcleb", name: "Google Translate", developer: "Google", isChecked: false },
   ];
 
   const handleAutoFetch = () => {
@@ -486,25 +526,30 @@ export default function ExtensionsList() {
             <TableBody>
               {sortedExtensions.map(ext => {
                 const score = ext.current_version_detail?.risk_score;
+                const pending = isPendingExtensionName(ext.name);
                 return (
                   <TableRow key={ext.id} className="hover:bg-slate-50/40 border-b last:border-0 transition-colors" style={{ borderColor: "#eef0f3" }}>
                     <TableCell className="py-3.5 px-5">
                       <div className="flex items-center gap-3">
                         {ext.logo_url ? (
-                          <img src={ext.logo_url} alt={ext.name} className="w-8 h-8 rounded-lg object-contain border border-slate-100 p-0.5 shrink-0" />
+                          <>
+                            {/* Store logos are arbitrary remote URLs; next/image domain config would not cover them. */}
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={ext.logo_url} alt={ext.name} className="w-8 h-8 rounded-lg object-contain border border-slate-100 p-0.5 shrink-0" />
+                          </>
                         ) : (
                           <div className="w-8 h-8 rounded-lg bg-indigo-50 flex items-center justify-center text-[10px] font-semibold text-indigo-700 shrink-0">
-                            {ext.name.slice(0, 2).toUpperCase()}
+                            {pending ? <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-400" /> : ext.name.slice(0, 2).toUpperCase()}
                           </div>
                         )}
                         <Link href={`/extensions/${ext.id}`} className="text-sm font-medium text-slate-800 hover:text-indigo-600 transition-colors truncate max-w-[200px]">
-                          {ext.name}
+                          {pending ? "Scanning extension..." : ext.name}
                         </Link>
                       </div>
                     </TableCell>
-                    <TableCell className="py-3.5 px-5 text-sm text-slate-500 max-w-[160px] truncate">{ext.developer}</TableCell>
+                    <TableCell className="py-3.5 px-5 text-sm text-slate-500 max-w-[160px] truncate">{pending ? "—" : ext.developer}</TableCell>
                     <TableCell className="py-3.5 px-5 font-mono text-xs text-slate-400">{ext.extension_id}</TableCell>
-                    <TableCell className="py-3.5 px-5 text-sm text-slate-500 text-center">{ext.current_version}</TableCell>
+                    <TableCell className="py-3.5 px-5 text-sm text-slate-500 text-center">{pending ? "—" : ext.current_version}</TableCell>
                     <TableCell className="py-3.5 px-5 text-sm font-medium text-slate-800 text-center tabular-nums">
                       {score ? score.total_score : "—"}
                     </TableCell>
@@ -518,7 +563,12 @@ export default function ExtensionsList() {
                     <TableCell className="py-3.5 px-5">
                       {score ? (
                         <span className={`text-sm ${recColor(score.recommendation)}`}>{score.recommendation}</span>
-                      ) : <span className="text-sm text-slate-400">Pending</span>}
+                      ) : (
+                        <span className="text-sm text-slate-400 inline-flex items-center gap-1.5">
+                          {pending && <Loader2 className="w-3 h-3 animate-spin" />}
+                          {pending ? "Scanning..." : "Pending"}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell className="py-3.5 px-5">
                       <div className="flex items-center justify-end gap-1">
@@ -551,7 +601,7 @@ export default function ExtensionsList() {
       )}
 
       {/* Scan modal */}
-      <Dialog open={isModalOpen} onOpenChange={v => { if (!scanning) setIsModalOpen(v); }}>
+      <Dialog open={isModalOpen} onOpenChange={v => { if (!scanning && !submittingCwsId) setIsModalOpen(v); }}>
         <DialogContent className="bg-white border-0 shadow-2xl max-w-lg rounded-2xl p-0 overflow-hidden">
           {!scanning ? (
             <>
@@ -600,16 +650,26 @@ export default function ExtensionsList() {
                 )}
                 {scanType === "cws_id" && (
                   <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-slate-600">Chrome Web Store extension ID</label>
-                    <Input required maxLength={32} minLength={32} placeholder="32-character extension ID..."
-                      value={cwsId} onChange={e => setCwsId(e.target.value.replace(/[^a-zA-Z]/g, "").toLowerCase())}
+                    <label className="text-xs font-medium text-slate-600">Extension ID or Chrome Web Store URL</label>
+                    <Input required placeholder="cjpalhdlnbpafiamejdnhcphjbkeiagm or https://chromewebstore.google.com/detail/..."
+                      value={cwsId} onChange={e => setCwsId(e.target.value)}
                       className="border-slate-200 bg-slate-50 font-mono text-sm focus-visible:ring-indigo-400 focus-visible:bg-white transition-colors" />
-                    <p className="text-xs text-slate-400">Fetches and audits the extension directly from Google&apos;s update servers.</p>
+                    {cwsId.trim() && (
+                      resolvedCwsId ? (
+                        <p className="text-xs text-emerald-600 font-mono">Resolved ID: {resolvedCwsId}</p>
+                      ) : (
+                        <p className="text-xs text-rose-500">No valid 32-character extension ID found in this value.</p>
+                      )
+                    )}
+                    <p className="text-xs text-slate-400">Paste the extension ID directly, or the full Chrome Web Store listing URL — either works.</p>
                   </div>
                 )}
                 <div className="flex gap-2 pt-2">
-                  <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)} className="flex-1 border-slate-200 text-slate-600 hover:bg-slate-50 text-sm">Cancel</Button>
-                  <Button type="submit" className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-sm">Run security scan</Button>
+                  <Button type="button" variant="outline" onClick={() => setIsModalOpen(false)} disabled={submittingCwsId} className="flex-1 border-slate-200 text-slate-600 hover:bg-slate-50 text-sm">Cancel</Button>
+                  <Button type="submit" disabled={submittingCwsId || (scanType === "cws_id" && !resolvedCwsId)} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-sm gap-1.5">
+                    {submittingCwsId && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {submittingCwsId ? "Adding extension..." : "Run security scan"}
+                  </Button>
                 </div>
               </form>
             </>

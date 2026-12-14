@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { FileText, Download, ShieldCheck, CheckCircle2, FileSpreadsheet } from "lucide-react";
+import { FileText, Download, ShieldCheck, CheckCircle2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { API_BASE } from "@/lib/config";

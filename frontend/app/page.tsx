@@ -6,8 +6,8 @@ import {
   PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend,
   BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from "recharts";
-import { Shield, Users, AlertTriangle, CheckCircle2, Database, ArrowRight, TrendingUp, Activity } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
+import { Shield, AlertTriangle, CheckCircle2, Database, ArrowRight, TrendingUp, Activity } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { API_BASE } from "@/lib/config";
@@ -86,7 +86,6 @@ export default function Dashboard() {
       fetchDashboardData(false); 
     }, 0);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const startImportFlow = () => {
@@ -361,7 +360,11 @@ export default function Dashboard() {
                 <TableCell className="py-3.5 px-5">
                   <div className="flex items-center gap-3">
                     {ext.logo_url ? (
-                      <img src={ext.logo_url} alt={ext.name} className="w-8 h-8 rounded-lg object-contain border border-slate-100 p-0.5 shrink-0" />
+                      <>
+                        {/* Store logos are arbitrary remote URLs; next/image domain config would not cover them. */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={ext.logo_url} alt={ext.name} className="w-8 h-8 rounded-lg object-contain border border-slate-100 p-0.5 shrink-0" />
+                      </>
                     ) : (
                       <div className="w-8 h-8 rounded-lg bg-indigo-50 flex items-center justify-center text-[10px] font-semibold text-indigo-700 shrink-0">
                         {ext.name.slice(0, 2).toUpperCase()}

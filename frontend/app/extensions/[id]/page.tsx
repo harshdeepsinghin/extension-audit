@@ -459,7 +459,11 @@ export default function ExtensionDetail() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             {ext.logo_url ? (
-              <img src={ext.logo_url} alt={ext.name} className="w-12 h-12 rounded-xl object-contain shrink-0 border border-slate-100 p-0.5" />
+              <>
+                {/* Store logos are arbitrary remote URLs; next/image domain config would not cover them. */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={ext.logo_url} alt={ext.name} className="w-12 h-12 rounded-xl object-contain shrink-0 border border-slate-100 p-0.5" />
+              </>
             ) : (
               <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-100 to-violet-100 flex items-center justify-center text-sm font-semibold text-indigo-700 shrink-0">
                 {ext.name.slice(0, 2).toUpperCase()}
