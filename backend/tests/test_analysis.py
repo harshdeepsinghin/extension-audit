@@ -155,3 +155,20 @@ def test_missing_reputation_uses_documented_fallback_weights():
     expected = round(30 * 0.40 + 35 * 0.40 + 0 * 0.20, 1)
     assert scores["total_score"] == expected
     assert scores["reputation_score"] == 0.0
+
+
+def test_manifest_parser_reads_mv3_optional_host_permissions():
+    parsed = parse_manifest_data(
+        """
+        {
+            "name": "Optional Hosts",
+            "version": "1.0.0",
+            "manifest_version": 3,
+            "permissions": ["storage"],
+            "optional_permissions": ["tabs"],
+            "optional_host_permissions": ["https://*.example.com/*"]
+        }
+        """
+    )
+    assert parsed["optional_permissions"] == ["tabs"]
+    assert "https://*.example.com/*" in parsed["host_permissions"]

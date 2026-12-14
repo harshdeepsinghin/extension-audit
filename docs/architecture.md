@@ -41,7 +41,7 @@ Chrome Web Store IDs are 32 characters in the range `a`–`p`. A full listing UR
 
 ## Analysis modules
 
-- **Manifest parser** (`backend/app/analysis/manifest_parser.py`) — normalizes `permissions`, `host_permissions`, `optional_permissions`, background and content scripts, and the manifest version. Manifest V2 and V3 are both handled.
+- **Manifest parser** (`backend/app/analysis/manifest_parser.py`) — normalizes `permissions`, `host_permissions`, `optional_permissions`, `optional_host_permissions`, background and content scripts, and the manifest version. Manifest V2 and V3 are both handled.
 - **Static JS scanner** (`backend/app/analysis/js_scanner.py`) — walks `.js`/`.jsx`/`.ts`/`.tsx` files and applies the rules in `rules.json`. Has a minification heuristic and guards against pathological regex backtracking on large bundles.
 - **Reputation scraper** (`backend/app/analysis/reputation.py`) — best-effort parse of the public Chrome Web Store listing: name, developer, rating, install band, last update, verification badge, privacy-policy URL, and logo.
 - **Risk engine** (`backend/app/analysis/risk_engine.py`) — combines permission, code, privacy, reputation, and maintenance signals into a 0–100 score. See [scoring.md](scoring.md).

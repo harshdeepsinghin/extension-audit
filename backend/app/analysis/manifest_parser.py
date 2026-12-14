@@ -70,6 +70,7 @@ def parse_manifest_data(manifest_str: str) -> Dict[str, Any]:
 
     permissions_raw = data.get("permissions", [])
     optional_permissions_raw = data.get("optional_permissions", [])
+    optional_host_permissions_raw = data.get("optional_host_permissions", [])
     host_permissions_raw = data.get("host_permissions", [])
 
     # Manifest V3 separates host permissions into host_permissions, MV2 includes them in permissions
@@ -89,9 +90,9 @@ def parse_manifest_data(manifest_str: str) -> Dict[str, Any]:
         if isinstance(hp, str):
             host_permissions.append(clean_host_permission(hp))
 
-    # Process optional permissions
+    # Process optional permissions (MV3 separates optional_host_permissions)
     optional_permissions = []
-    for op in optional_permissions_raw:
+    for op in list(optional_permissions_raw) + list(optional_host_permissions_raw):
         if isinstance(op, str):
             if "://" in op or op.startswith("<all_urls>"):
                 host_permissions.append(clean_host_permission(op))

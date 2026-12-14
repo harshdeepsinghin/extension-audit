@@ -31,7 +31,7 @@ def get_dashboard_summary(db: Session = Depends(get_db)):
         models.ExtensionVersion.is_current == True
     ).all()
     
-    total_extensions = len(current_versions)
+    total_extensions = db.query(models.Extension).count()
     
     # Classifications
     safe = 0

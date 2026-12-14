@@ -247,3 +247,116 @@ def test_csv_export_neutralizes_formulas(client, db_session):
     body = client.get("/reports/export").text
     assert "'=HYPERLINK" in body
     assert "'+Attacker" in body
+
+
+def test_dashboard_counts_pending_extensions(client, db_session):
+    get_or_create_placeholder_extension(db_session, "f" * 32)
+    summary = client.get("/dashboard/summary").json()
+    assert summary["total_extensions"] == 1
+
+
+def test_background_scan_completes_placeholder(tmp_path, monkeypatch):
+    import json
+    import zipfile
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import app.db as db_module
+    from app import models
+    from app.api import extensions as extensions_api
+    from app.config import settings
+    from app.db import Base
+    from app.services import scan_tasks
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'background.db'}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    monkeypatch.setattr(db_module, "SessionLocal", Session)
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path))
+
+    extension_id = "a" * 32
+    db = Session()
+    get_or_create_placeholder_extension(db, extension_id)
+    db.close()
+
+    downloads = tmp_path / "downloads"
+    downloads.mkdir(parents=True)
+    manifest = {
+        "name": "Background Scanned",
+        "version": "2.0.0",
+        "manifest_version": 3,
+        "permissions": ["storage"],
+    }
+    with zipfile.ZipFile(downloads / f"{extension_id}.crx", "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+
+    async def fake_reputation(_extension_id):
+        return {
+            "name": "Background Scanned",
+            "developer": "Test Publisher",
+            "store_rating": 4.5,
+            "install_count": "100,000+",
+            "last_store_update": "June 2026",
+            "developer_verified": True,
+            "privacy_policy_url": None,
+            "logo_url": None,
+            "store_url": f"https://chromewebstore.google.com/detail/{extension_id}",
+            "fetched_successfully": True,
+        }
+
+    async def fake_download(_extension_id, _dest_path):
+        return True
+
+    monkeypatch.setattr(extensions_api, "fetch_cws_reputation", fake_reputation)
+    monkeypatch.setattr(extensions_api, "download_crx_from_cws", fake_download)
+
+    scan_tasks.background_scan_cws_extension(extension_id)
+
+    db = Session()
+    ext = db.query(models.Extension).filter(models.Extension.extension_id == extension_id).one()
+    assert ext.name == "Background Scanned"
+    assert ext.current_version == "2.0.0"
+    assert len(ext.versions) == 1
+    assert ext.versions[0].risk_score is not None
+    db.close()
+
+
+def test_background_scan_marks_failed_download(tmp_path, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    import app.db as db_module
+    from app import models
+    from app.api import extensions as extensions_api
+    from app.config import settings
+    from app.db import Base
+    from app.services import scan_tasks
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'background-fail.db'}")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    monkeypatch.setattr(db_module, "SessionLocal", Session)
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path))
+
+    extension_id = "b" * 31 + "c"
+    db = Session()
+    get_or_create_placeholder_extension(db, extension_id)
+    db.close()
+
+    async def fake_reputation(_extension_id):
+        return {"store_url": None, "fetched_successfully": False}
+
+    async def fake_download(_extension_id, _dest_path):
+        return False
+
+    monkeypatch.setattr(extensions_api, "fetch_cws_reputation", fake_reputation)
+    monkeypatch.setattr(extensions_api, "download_crx_from_cws", fake_download)
+
+    scan_tasks.background_scan_cws_extension(extension_id)
+
+    db = Session()
+    ext = db.query(models.Extension).filter(models.Extension.extension_id == extension_id).one()
+    assert ext.name == f"Scan failed for {extension_id}"
+    assert ext.versions == []
+    db.close()
