@@ -19,8 +19,18 @@ class Settings(BaseSettings):
     RULES_PATH: str = os.getenv(
         "RULES_PATH", str(BACKEND_DIR / "app" / "analysis" / "rules.json")
     )
+    # Comma-separated browser origins allowed to call the API. The default keeps
+    # local development working; operators must set this before exposing the API.
+    ALLOWED_ORIGINS: str = os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000",
+    )
 
     model_config = SettingsConfigDict(env_file=str(REPO_ROOT / ".env"))
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [origin.strip() for origin in self.ALLOWED_ORIGINS.split(",") if origin.strip()]
 
 
 settings = Settings()

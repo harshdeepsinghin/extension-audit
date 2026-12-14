@@ -56,8 +56,13 @@ def perform_scan_sync(
         import asyncio
         reputation_data = asyncio.run(fetch_cws_reputation(extension_id))
         store_url = reputation_data.get("store_url")
-        developer = reputation_data.get("developer") or "Unknown Developer"
-        name = reputation_data.get("name") or f"Extension {extension_id}"
+        if reputation_data.get("fetched_successfully"):
+            developer = reputation_data.get("developer") or "Unknown Developer"
+            name = reputation_data.get("name") or "Unknown Extension"
+        else:
+            # A blocked or empty scrape must not be treated as real reputation
+            # data, and must not replace the manifest-derived name.
+            reputation_data = None
         
         # Download CRX
         crx_filename = f"{extension_id}.crx"
@@ -242,7 +247,9 @@ def perform_scan_sync(
         db.commit()
 
     # 8. Save Reputation
-    if reputation_data:
+    # Only a successful scrape is stored; failed lookups leave any previously
+    # good reputation untouched.
+    if reputation_data and reputation_data.get("fetched_successfully"):
         db_rep = db.query(models.Reputation).filter(models.Reputation.extension_id == db_ext.id).first()
         if db_rep:
             db_rep.store_rating = reputation_data["store_rating"]
@@ -345,13 +352,19 @@ def scan_zip_file(
     """
     Uploads and scans an extension in ZIP or CRX format.
     """
-    if not file.filename.endswith((".zip", ".crx")):
+    filename = file.filename or ""
+    # The multipart filename is attacker-controlled. Keep only a bare basename
+    # so a crafted name cannot escape the upload directory.
+    safe_name = os.path.basename(filename)
+    if not safe_name or safe_name != filename:
+        raise HTTPException(status_code=400, detail="Invalid file name.")
+    if not safe_name.lower().endswith((".zip", ".crx")):
         raise HTTPException(status_code=400, detail="File must be a .zip or .crx extension package.")
         
     # Save file temporarily
     upload_dir = os.path.join(settings.DATA_DIR, "uploads")
     os.makedirs(upload_dir, exist_ok=True)
-    temp_file_path = os.path.join(upload_dir, file.filename)
+    temp_file_path = os.path.join(upload_dir, safe_name)
     
     try:
         with open(temp_file_path, "wb") as f:
@@ -399,7 +412,10 @@ def list_extensions(
         if not curr_ver:
             # Placeholder rows created while a background scan is queued have no
             # version yet, but they must still appear so the UI can show progress
-            # and poll for completion.
+            # and poll for completion. They carry no risk/permission data, so any
+            # risk or permission filter must exclude them.
+            if risk or permission:
+                continue
             ext_schema = schemas.ExtensionDetailSchema.from_orm(ext)
             if ext.reputation:
                 ext_schema.reputation = schemas.ReputationSchema.from_orm(ext.reputation)

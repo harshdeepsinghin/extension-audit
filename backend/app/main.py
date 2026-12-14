@@ -28,18 +28,12 @@ app = FastAPI(
 )
 
 # Configure CORS Middleware
-# Next.js frontend is typically on localhost:3000
-origins = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:8000",
-    "http://127.0.0.1:8000"
-]
-
+# The dashboard is served from an allowed origin; arbitrary sites must not be
+# able to read the inventory or delete rows. Override with ALLOWED_ORIGINS.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # Allow all origins for dev/demo, can narrow for production
-    allow_credentials=True,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
