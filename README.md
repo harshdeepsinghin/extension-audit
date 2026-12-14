@@ -2,7 +2,7 @@
 
 **Self-hosted browser-extension risk auditor.** Scan any Chrome extension by Web Store ID/URL, CRX/ZIP upload, or raw manifest; inspect its permissions and JavaScript; and get a transparent 0–100 risk score with a recommended action.
 
-[![CI](https://github.com/harshdeepsinghin/extension-audit/actions/workflows/ci.yml/badge.svg?branch=server-backed)](https://github.com/harshdeepsinghin/extension-audit/actions/workflows/ci.yml)
+[![CI](https://github.com/harshdeepsinghin/extension-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/harshdeepsinghin/extension-audit/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776ab.svg)](https://www.python.org/)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org/)
